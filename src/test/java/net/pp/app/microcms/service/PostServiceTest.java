@@ -1,6 +1,7 @@
 package net.pp.app.microcms.service;
 
 import net.pp.app.microcms.model.CreatePost;
+import net.pp.app.microcms.model.Post;
 import net.pp.app.microcms.store.JsonFileStore;
 import net.pp.app.microcms.exception.PostNotFoundException;
 import net.pp.app.microcms.exception.StoreException;
@@ -13,7 +14,10 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -89,5 +93,36 @@ public class PostServiceTest {
     service.createPost(request);
     //then
     assertTrue(store.loadPosts().stream().anyMatch(post -> post.title().equals("post-101")));
+  }
+
+  @Test
+  void updateExistingPostAndPersist() throws IOException {
+    //given
+    Files.writeString(file, """
+        [
+          {"id":"post-1","title":"Other post","post":"Other content","created_at":"2026-01-01"},
+          {"id":"post-2","title":"Old title","post":"Old content","created_at":"2026-01-02"}
+        ]
+        """);
+    // when
+    Post otherPost = store.loadPosts().get(0);
+    Post updated = new Post("post-2", "New title", "New subtitle", "New content", List.of("tag"),
+        "Interviewee", "Author", LocalDate.parse("2026-01-02"), LocalDate.parse("2026-01-03"));
+    // then
+    assertEquals(updated, service.updatePost("post-2", updated));
+    assertEquals(List.of(otherPost, updated), store.loadPosts());
+  }
+
+  @Test
+  void updateNonExistingPostLeavesStoreUnchanged() throws IOException {
+    // given
+    String contents = """
+        [{"id":"post-1","title":"Example Post","post":"Content"}]
+        """;
+    Files.writeString(file, contents);
+    Post updated = new Post("missing-id", "New title", null, "New content", null, null, null, null, null);
+    // when+then
+    assertThrows(PostNotFoundException.class, () -> service.updatePost("missing-id", updated));
+    assertEquals(contents, Files.readString(file));
   }
 }

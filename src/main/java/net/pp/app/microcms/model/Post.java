@@ -2,6 +2,7 @@ package net.pp.app.microcms.model;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.time.LocalDate;
 import java.util.List;
 
 public record Post(
@@ -12,8 +13,8 @@ public record Post(
     List<String> tags,
     String interviewee,
     String author,
-    @JsonProperty("created_at") String createdAt,
-    @JsonProperty("updated_at") String updatedAt
+    @JsonProperty("created_at") LocalDate createdAt,
+    @JsonProperty("updated_at") LocalDate updatedAt
 ) {
   public Post {
     tags = tags == null ? List.of() : List.copyOf(tags);

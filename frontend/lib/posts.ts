@@ -18,3 +18,7 @@ export async function getPosts(): Promise<Post[]> {
   if (!response.ok) throw new Error(`Could not load posts (${response.status})`);
   return response.json();
 }
+
+export async function getPostById(id: string): Promise<Post | undefined> {
+  return (await getPosts()).find((post) => post.id === id);
+}

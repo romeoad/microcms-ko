@@ -41,8 +41,9 @@ class BlogPublicApiTest {
   void seedStore() throws IOException {
     Files.writeString(directory.resolve("posts.json"), """
         [
-          {"id":"post-1","title":"First post","post":"First content"},
-          {"id":"post-2","title":"Second post","post":"Second content"}
+          {"id":"post-2","title":"Second post","post":"Second content"},
+          {"id":"post-1","title":"First post","post":"First content",
+           "created_at":"1000 BC","updated_at":"2026-01-03"}
         ]
         """);
   }
@@ -52,7 +53,9 @@ class BlogPublicApiTest {
     request().get(POSTS)
         .then().statusCode(200).contentType(JSON)
         .body("id", contains("post-1", "post-2"))
-        .body("title", contains("First post", "Second post"));
+        .body("title", contains("First post", "Second post"))
+        .body("[0].created_at", equalTo("-0999-01-01"))
+        .body("[0].updated_at", equalTo("2026-01-03"));
   }
 
   @Test
@@ -71,7 +74,7 @@ class BlogPublicApiTest {
         .extract().path("id");
 
     request().get(POSTS)
-        .then().statusCode(200).body("id", contains("post-1", "post-2", id));
+        .then().statusCode(200).body("id", contains("post-1", id, "post-2"));
   }
 
   @Test

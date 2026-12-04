@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getPosts } from "@/lib/posts";
+import { getPostById } from "@/lib/posts";
 import { RemovePost } from "./remove-post";
 
 export default async function PostPage({
@@ -9,7 +9,7 @@ export default async function PostPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const post = (await getPosts()).find((entry) => entry.id === id);
+  const post = await getPostById(id);
   if (!post) notFound();
 
   return (
@@ -62,7 +62,15 @@ export default async function PostPage({
       </dl>
       <h2>Post</h2>
       <div className="post-content">{post.post}</div>
-      <RemovePost id={post.id} />
+      <div className="post-actions">
+        <Link
+          className="button"
+          href={`/posts/${encodeURIComponent(post.id)}/edit`}
+        >
+          Update post
+        </Link>
+        <RemovePost id={post.id} />
+      </div>
     </main>
   );
 }

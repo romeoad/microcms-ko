@@ -4,6 +4,8 @@ import net.pp.app.microcms.model.CreatePost;
 import net.pp.app.microcms.model.Post;
 import net.pp.app.microcms.store.JsonFileStore;
 import net.pp.app.microcms.exception.PostNotFoundException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -14,6 +16,8 @@ import java.util.UUID;
 
 @Service
 public class PostService {
+  private static final Logger log = LoggerFactory.getLogger(PostService.class);
+
   private final JsonFileStore store;
 
   public PostService(JsonFileStore store) {
@@ -30,7 +34,7 @@ public class PostService {
     }
 
     List<Post> existingPosts = new ArrayList<>(store.loadPosts());
-    String now = LocalDate.now(ZoneOffset.UTC).toString();
+    LocalDate now = LocalDate.now(ZoneOffset.UTC);
 
     Post newPost = new Post(
         UUID.randomUUID().toString(),
@@ -59,6 +63,28 @@ public class PostService {
     }
 
     store.savePosts(existingPosts);
+  }
+
+  public synchronized Post updatePost(String id, Post updatedPost) {
+    List<Post> existingPosts = new ArrayList<>(store.loadPosts());
+    boolean found = false;
+
+    for (int i = 0; i < existingPosts.size(); i++) {
+      if (existingPosts.get(i).id().equals(id)) {
+        existingPosts.set(i, updatedPost);
+        found = true;
+        break;
+      }
+    }
+
+    if (!found) {
+      log.warn("Attempted to update non-existing post with id: {}", id);
+      throw new PostNotFoundException(id);
+    }
+
+    store.savePosts(existingPosts);
+
+    return updatedPost;
   }
 
   private boolean isValidPostRequest(CreatePost postRequest) {

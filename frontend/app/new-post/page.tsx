@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { PostForm } from "./post-form";
+import { PostForm } from "@/app/post-form";
 
 export default function NewPostPage() {
   return (

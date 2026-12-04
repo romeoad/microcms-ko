@@ -94,9 +94,11 @@ test("lists posts and opens full post details", async ({ page }) => {
 });
 
 test("shows 404 for an unknown post", async ({ page }) => {
-  const response = await page.goto("/posts/missing");
-  expect(response?.status()).toBe(404);
-  await expect(page.getByRole("heading", { name: /could not be found/i })).toBeVisible();
+  for (const path of ["/posts/missing", "/posts/missing/edit"]) {
+    const response = await page.goto(path);
+    expect(response?.status()).toBe(404);
+    await expect(page.getByRole("heading", { name: /could not be found/i })).toBeVisible();
+  }
 });
 
 test("shows an empty state when there are no posts", async ({ page }) => {
@@ -122,6 +124,47 @@ test("creates a post and returns it in the list", async ({ page }) => {
 
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Created from UI" })).toBeVisible();
+});
+
+test("edits a post without changing its ID or creation date", async ({ page }) => {
+  await page.goto("/posts/post-1");
+  await page.getByRole("link", { name: "Update post" }).click();
+  await expect(page).toHaveURL("/posts/post-1/edit");
+
+  const id = page.getByLabel("ID", { exact: true });
+  const title = page.getByLabel("Title", { exact: true });
+  const body = page.getByRole("textbox", { name: "Post", exact: true });
+  const save = page.getByRole("button", { name: "Save changes" });
+  await expect(id).toHaveValue("post-1");
+  await expect(id).not.toBeEditable();
+  await expect(title).toHaveValue(seed[0].title);
+  await expect(body).toHaveValue(seed[0].post);
+
+  await title.fill(" ");
+  await body.fill("Updated content");
+  await save.click();
+  await expect(page.getByText("Title and post are required.")).toBeVisible();
+  await expect(body).toHaveValue("Updated content");
+
+  await title.fill("Updated from UI");
+  const todayBeforeSave = new Date().toISOString().slice(0, 10);
+  await save.click();
+  await expect(page).toHaveURL("/posts/post-1");
+  await expect(page.getByRole("heading", { name: "Updated from UI" })).toBeVisible();
+
+  const posts = JSON.parse(await readFile(storeFile, "utf8"));
+  expect(posts).toHaveLength(2);
+  expect(posts[0]).toMatchObject({
+    ...seed[0],
+    title: "Updated from UI",
+    post: "Updated content",
+    updated_at: expect.any(String),
+  });
+  expect([todayBeforeSave, new Date().toISOString().slice(0, 10)]).toContain(
+    posts[0].updated_at,
+  );
+  await page.getByRole("link", { name: /All posts/ }).click();
+  await expect(page.getByRole("link", { name: "Updated from UI" })).toBeVisible();
 });
 
 test("requires a title and body before creating", async ({ page }) => {
