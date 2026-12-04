@@ -41,6 +41,7 @@ class BlogPublicApiTest {
   static void storePath(DynamicPropertyRegistry registry) {
     registry.add("microcms.store.filepath", () -> directory.resolve("posts.json").toString());
     registry.add("microcms.uploads", () -> directory.resolve("uploads").toString());
+    registry.add("OPENROUTER_API_KEY", () -> "");
   }
 
   @BeforeEach
@@ -68,6 +69,15 @@ class BlogPublicApiTest {
         .body("title", contains("First post", "Second post"))
         .body("[0].created_at", equalTo("-0999-01-01"))
         .body("[0].updated_at", equalTo("2026-01-03"));
+  }
+
+  @Test
+  void validatesGenerationInputAndAllowsNormalPostingWithoutAnAiKey() {
+    request().contentType(JSON).body("{\"title\":\"\",\"interviewee\":\"Alex\"}")
+        .post(POSTS + "generate-interview").then().statusCode(400);
+    request().contentType(JSON).body("{\"title\":\"Gardens\",\"interviewee\":\"Alex\"}")
+        .post(POSTS + "generate-interview").then().statusCode(503);
+    request().get(POSTS).then().statusCode(200);
   }
 
   @Test

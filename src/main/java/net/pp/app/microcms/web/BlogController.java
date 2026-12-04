@@ -3,6 +3,7 @@ package net.pp.app.microcms.web;
 import net.pp.app.microcms.model.CreatePost;
 import net.pp.app.microcms.model.Post;
 import net.pp.app.microcms.service.PostService;
+import net.pp.app.microcms.service.InterviewGenerationService;
 import net.pp.app.microcms.store.PostImageStore;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -28,9 +29,17 @@ import java.util.List;
 @RequestMapping("/api/posts")
 public class BlogController {
   private final PostService postService;
+  private final InterviewGenerationService interviewGenerationService;
 
-  public BlogController(PostService postService) {
+  public BlogController(PostService postService, InterviewGenerationService interviewGenerationService) {
     this.postService = postService;
+    this.interviewGenerationService = interviewGenerationService;
+  }
+
+  public record GenerateInterviewRequest(String title, String interviewee) {}
+  @PostMapping("/generate-interview")
+  public InterviewGenerationService.GeneratedInterview generateInterview(@RequestBody GenerateInterviewRequest request) {
+    return interviewGenerationService.generate(request.title(), request.interviewee());
   }
 
   @GetMapping("/")

@@ -45,6 +45,13 @@ export default defineConfig({
   },
   webServer: [
     {
+      command: "node tests/mock-openrouter.cjs",
+      cwd: process.cwd(),
+      url: "http://127.0.0.1:8082/health",
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
       command: "./mvnw -q spring-boot:run",
       cwd: root,
       url: "http://127.0.0.1:8081/api/posts/",
@@ -52,6 +59,8 @@ export default defineConfig({
         SERVER_PORT: "8081",
         STORE_FILE_PATH: storeFile,
         UPLOADS_PATH: uploadsDir,
+        OPENROUTER_API_KEY: "test-key",
+        MICROCMS_AI_OPENROUTER_URL: "http://127.0.0.1:8082/chat/completions",
       },
       reuseExistingServer: false,
       timeout: 120_000,

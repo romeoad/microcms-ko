@@ -19,3 +19,19 @@ pnpm install
 pnpm dev
 ```
 
+### AI-generated interviews
+
+Set `OPENROUTER_API_KEY` in the **Spring Boot process environment** to enable
+interview generation. An OpenRouter account and API key are required. The app
+uses `openrouter/free` only; free model availability and rate limits vary.
+Without a key, manual posting remains available.
+
+On the New post page, enter a title and interviewee and select **Generate with
+AI**. Only those two fields are sent to OpenRouter. The generated questions and
+answers are explicitly marked as a fictional sample; review and replace them
+with verified content. Generation also suggests a subtitle and tags and marks
+the author as `AI-generated`; all fields remain editable. Generation never saves
+a post automatically.
+
+The generation endpoint is unauthenticated, like the rest of this app. Restrict
+access when deploying publicly to protect the shared API key's quota.

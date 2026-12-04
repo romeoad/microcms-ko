@@ -98,6 +98,15 @@ h1 {
   gap: 1rem;
 }
 
+.ai-generation {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.ai-generation p {
+  margin: 0;
+}
+
 .version-selector {
   display: grid;
   max-width: 16rem;

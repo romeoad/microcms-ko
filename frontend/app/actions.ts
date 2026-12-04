@@ -48,6 +48,45 @@ async function postImage(id: string, image: File) {
   });
 }
 
+export async function generateInterview(title: string, interviewee: string) {
+  if (!title.trim() || !interviewee.trim() || title.length > 200 || interviewee.length > 200) {
+    return { error: "Enter a title and interviewee of at most 200 characters each." };
+  }
+  try {
+    const response = await fetch(`${postsUrl.replace(/\/$/, "")}/generate-interview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, interviewee }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(65_000),
+    });
+    if (!response.ok) {
+      if (response.status === 429) return { error: "The AI rate limit was reached. Please try again later." };
+      if (response.status === 503) return { error: "AI generation is unavailable or not configured." };
+      if (response.status === 504) return { error: "AI generation timed out. Please try again." };
+      return { error: "Could not generate an interview. Please try again." };
+    }
+    const result = await response.json();
+    if (
+      typeof result.post !== "string" || !result.post.trim() ||
+      typeof result.subtitle !== "string" || !result.subtitle.trim() ||
+      typeof result.author !== "string" || !result.author.trim() ||
+      !Array.isArray(result.tags) || result.tags.length === 0 ||
+      !result.tags.every((tag: unknown) => typeof tag === "string" && tag.trim() && !tag.includes(","))
+    ) {
+      return { error: "The AI service returned an invalid interview." };
+    }
+    return {
+      post: result.post as string,
+      subtitle: result.subtitle as string,
+      author: result.author as string,
+      tags: result.tags as string[],
+    };
+  } catch {
+    return { error: "Could not connect to the AI service. Please try again." };
+  }
+}
+
 export async function createPost(
   _state: PostFormState,
   formData: FormData,

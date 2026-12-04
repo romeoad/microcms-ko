@@ -142,6 +142,107 @@ test("creates a post and returns it in the list", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Created from UI" })).toBeVisible();
 });
 
+test("generates an editable sample interview and saves only when requested", async ({ page, request }) => {
+  await request.post("http://127.0.0.1:8082/control", { data: { mode: "success" } });
+  await page.goto("/");
+  await page.getByRole("link", { name: "New post" }).click();
+  await page.getByLabel("Title", { exact: true }).fill("Urban gardens");
+  await page.getByLabel("Interviewee").fill("Alex");
+  await page.getByRole("button", { name: "Generate with AI" }).click();
+  const body = page.getByRole("textbox", { name: "Post", exact: true });
+  await expect(body).toHaveValue(
+    "AI-generated sample interview\n\nQuestion: What inspired your interest?\n" +
+    "Sample answer: [Insert the interviewee's answer.]\n\nQuestion: What comes next?\n" +
+    "Sample answer: [Insert a verified answer.]",
+  );
+  await expect(page.getByLabel("Title", { exact: true })).toHaveValue("Urban gardens");
+  await expect(page.getByLabel("Interviewee")).toHaveValue("Alex");
+  await expect(page.getByLabel("Subtitle")).toHaveValue("Growing together");
+  await expect(page.getByLabel("Author")).toHaveValue("AI-generated");
+  await expect(page.getByLabel(/Tags/)).toHaveValue("gardens, community");
+  expect(JSON.parse(await readFile(storeFile, "utf8"))).toEqual(seed);
+
+  const calls = await (await request.get("http://127.0.0.1:8082/calls")).json();
+  expect(calls).toHaveLength(1);
+  expect(calls[0].authorization).toBe("Bearer test-key");
+  expect(calls[0].body.model).toBe("openrouter/free");
+  expect(JSON.parse(calls[0].body.messages[1].content)).toEqual({
+    title: "Urban gardens", interviewee: "Alex",
+  });
+  await body.fill("Reviewed interview");
+  await page.getByLabel("Author").fill("Sam");
+  await page.getByRole("button", { name: "Create post" }).click();
+  await expect(page.getByRole("heading", { name: "Urban gardens" })).toBeVisible();
+  const saved = JSON.parse(await readFile(storeFile, "utf8")).find(
+    (entry: { title: string }) => entry.title === "Urban gardens",
+  );
+  expect(saved).toMatchObject({
+    title: "Urban gardens", post: "Reviewed interview", interviewee: "Alex", author: "Sam",
+    subtitle: "Growing together", tags: ["gardens", "community"],
+  });
+});
+
+test("requires title and interviewee and confirms replacement of existing text", async ({ page, request }) => {
+  await request.post("http://127.0.0.1:8082/control", { data: { mode: "success" } });
+  await page.goto("/new-post");
+  await page.getByLabel("Title", { exact: true }).fill("Urban gardens");
+  await page.getByRole("button", { name: "Generate with AI" }).click();
+  await expect(page.locator(".ai-generation").getByRole("alert"))
+    .toHaveText("Enter a title and interviewee of at most 200 characters each.");
+  await page.getByLabel("Interviewee").fill("Alex");
+  const body = page.getByRole("textbox", { name: "Post", exact: true });
+  await page.getByLabel("Subtitle").fill("My subtitle");
+  await page.getByLabel("Author").fill("My author");
+  await page.getByLabel(/Tags/).fill("my tag");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.getByRole("button", { name: "Generate with AI" }).click();
+  await expect(body).toHaveValue("");
+  await expect(page.getByLabel("Subtitle")).toHaveValue("My subtitle");
+  await expect(page.getByLabel("Author")).toHaveValue("My author");
+  await expect(page.getByLabel(/Tags/)).toHaveValue("my tag");
+  expect(await (await request.get("http://127.0.0.1:8082/calls")).json()).toEqual([]);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Generate with AI" }).click();
+  await expect(body).toHaveValue(/AI-generated sample interview/);
+  await expect(page.getByLabel("Subtitle")).toHaveValue("Growing together");
+  await expect(page.getByLabel("Author")).toHaveValue("AI-generated");
+  await expect(page.getByLabel(/Tags/)).toHaveValue("gardens, community");
+});
+
+test("preserves the form on AI errors and during generation", async ({ page, request }) => {
+  await page.goto("/new-post");
+  await page.getByLabel("Title", { exact: true }).fill("Urban gardens");
+  await page.getByLabel("Interviewee").fill("Alex");
+  const body = page.getByRole("textbox", { name: "Post", exact: true });
+  await body.fill("My existing text");
+  await page.getByLabel("Subtitle").fill("My subtitle");
+  await page.getByLabel("Author").fill("My author");
+  await page.getByLabel(/Tags/).fill("my tag");
+  for (const [mode, message] of [
+    ["quota", "The AI rate limit was reached. Please try again later."],
+    ["timeout", "AI generation timed out. Please try again."],
+    ["invalid", "Could not generate an interview. Please try again."],
+  ]) {
+    await request.post("http://127.0.0.1:8082/control", { data: { mode } });
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Generate with AI" }).click();
+    await expect(page.locator(".ai-generation").getByRole("alert")).toHaveText(message);
+    await expect(body).toHaveValue("My existing text");
+    await expect(page.getByLabel("Subtitle")).toHaveValue("My subtitle");
+    await expect(page.getByLabel("Author")).toHaveValue("My author");
+    await expect(page.getByLabel(/Tags/)).toHaveValue("my tag");
+  }
+  await request.post("http://127.0.0.1:8082/control", { data: { mode: "slow" } });
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Generate with AI" }).click();
+  await expect(page.getByRole("status")).toHaveText("Generating a sample interview…");
+  await expect(body).toHaveAttribute("readonly", "");
+  await expect(page.getByLabel("Author")).toHaveAttribute("readonly", "");
+  await expect(page.getByRole("button", { name: "Create post" })).toBeDisabled();
+  await expect(body).toHaveValue(/AI-generated sample interview/);
+  expect(JSON.parse(await readFile(storeFile, "utf8"))).toEqual(seed);
+});
+
 test("creates a post with an image and displays it after the post text", async ({
   page,
 }) => {

@@ -3,6 +3,8 @@ spring:
     name: microcms
 
 microcms:
+  ai:
+    openrouter-url: ${MICROCMS_AI_OPENROUTER_URL:https://openrouter.ai/api/v1/chat/completions}
   max:
     versions: 5
   uploads: ${UPLOADS_PATH:./uploads}
