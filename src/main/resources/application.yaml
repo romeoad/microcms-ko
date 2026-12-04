@@ -1,3 +1,7 @@
 spring:
   application:
     name: microcms
+
+microcms:
+  store:
+    filepath: ${STORE_FILE_PATH:./store.json}
