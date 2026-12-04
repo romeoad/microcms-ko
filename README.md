@@ -6,7 +6,7 @@ A simple content management system built with Spring Boot.
 
 ```bash
 ./mvnw clean package
-STORE_FILE_PATH=<where your posts.json lives> java -jar target/microcms-0.0.1-SNAPSHOT.jar
+STORE_FILE_PATH=<where your posts.json lives> UPLOADS_PATH=<directory for a lots of pictures> java -jar target/microcms-0.0.1-SNAPSHOT.jar
 ```
 
 Uses file store for posts - point STORE_FILE_PATH environment variable to a file path to use a different file than the default `./posts.json`.
@@ -18,3 +18,4 @@ cd frontend
 pnpm install
 pnpm dev
 ```
+
