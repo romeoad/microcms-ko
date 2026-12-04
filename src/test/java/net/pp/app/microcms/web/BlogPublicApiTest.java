@@ -41,8 +41,8 @@ class BlogPublicApiTest {
   void seedStore() throws IOException {
     Files.writeString(directory.resolve("posts.json"), """
         [
-          {"id":"post-2","title":"Second post","post":"Second content"},
-          {"id":"post-1","title":"First post","post":"First content",
+          {"id":"post-2","version":1,"title":"Second post","post":"Second content"},
+          {"id":"post-1","version":1,"title":"First post","post":"First content",
            "created_at":"1000 BC","updated_at":"2026-01-03"}
         ]
         """);
@@ -59,6 +59,52 @@ class BlogPublicApiTest {
   }
 
   @Test
+  void listsOnlyLatestPostVersionsAndExposesVersionHistory() throws IOException {
+    Files.writeString(directory.resolve("posts.json"), """
+        [
+          {"id":"post-1","version":1,"title":"First post","post":"First content",
+           "created_at":"1000 BC"},
+          {"id":"post-2","version":1,"title":"Second post","post":"Second content"},
+          {"id":"post-1","version":2,"title":"Latest post","post":"Latest content",
+           "created_at":"1000 BC"}
+        ]
+        """);
+
+    request().get(POSTS)
+        .then().statusCode(200)
+        .body("id", contains("post-1", "post-2"))
+        .body("title", contains("Latest post", "Second post"))
+        .body("[0].version", equalTo(2));
+
+    request().get(POSTS + "post-1/versions")
+        .then().statusCode(200)
+        .body("version", contains(1, 2))
+        .body("title", contains("First post", "Latest post"));
+  }
+
+  @Test
+  void savesAnEditAsANewVersion() {
+    request().contentType(JSON)
+        .body("""
+            {
+              "id":"post-1","version":1,"title":"Edited post",
+              "post":"Edited content","created_at":"1900-01-01"
+            }
+            """)
+        .put(POSTS + "post-1")
+        .then().statusCode(201)
+        .body("id", equalTo("post-1"))
+        .body("version", equalTo(2))
+        .body("title", equalTo("Edited post"))
+        .body("created_at", equalTo("-0999-01-01"));
+
+    request().get(POSTS + "post-1/versions")
+        .then().statusCode(200)
+        .body("version", contains(1, 2))
+        .body("title", contains("First post", "Edited post"));
+  }
+
+  @Test
   void createsPostAndListsIt() {
     String id = request().contentType(JSON)
         .body("""
@@ -69,6 +115,7 @@ class BlogPublicApiTest {
         .body("id", not(blankOrNullString()))
         .body("title", equalTo("New post"))
         .body("post", equalTo("New content"))
+        .body("version", equalTo(1))
         .body("tags", contains("java"))
         .header("Location", response -> equalTo(POSTS + response.path("id")))
         .extract().path("id");

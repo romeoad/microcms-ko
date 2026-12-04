@@ -34,7 +34,7 @@ public class PostServiceTest {
   @BeforeEach
   void setup() {
     file = directory.resolve("posts.json");
-    store = new JsonFileStore(mapper, file.toString());
+    store = new JsonFileStore(mapper, file.toString(), 5);
     service = new PostService(store);
   }
 
@@ -66,7 +66,10 @@ public class PostServiceTest {
   void deleteExistingPost() throws IOException {
     // given
     Files.writeString(file, """
-        [{"id":"post-1","title":"Example Post","post":"Content"}]
+        [
+          {"id":"post-1","version":1,"title":"Example Post","post":"Content"},
+          {"id":"post-1","version":2,"title":"Edited Post","post":"Updated content"}
+        ]
         """);
     //when
     service.deletePost("post-1");
@@ -92,7 +95,8 @@ public class PostServiceTest {
     //when
     service.createPost(request);
     //then
-    assertTrue(store.loadPosts().stream().anyMatch(post -> post.title().equals("post-101")));
+    assertTrue(store.loadPosts().stream()
+        .anyMatch(post -> post.title().equals("post-101") && post.version() == 1));
   }
 
   @Test
@@ -100,17 +104,44 @@ public class PostServiceTest {
     //given
     Files.writeString(file, """
         [
-          {"id":"post-1","title":"Other post","post":"Other content","created_at":"2026-01-01"},
-          {"id":"post-2","title":"Old title","post":"Old content","created_at":"2026-01-02"}
+          {"id":"post-1","version":1,"title":"Other post","post":"Other content","created_at":"2026-01-01"},
+          {"id":"post-2","version":1,"title":"Old title","post":"Old content","created_at":"2026-01-02"}
         ]
         """);
     // when
-    Post otherPost = store.loadPosts().get(0);
-    Post updated = new Post("post-2", "New title", "New subtitle", "New content", List.of("tag"),
+    List<Post> originalPosts = store.loadPosts();
+    Post otherPost = originalPosts.get(0);
+    Post originalPost = originalPosts.get(1);
+    Post updated = new Post("post-2", 1, "New title", "New subtitle", "New content", List.of("tag"),
         "Interviewee", "Author", LocalDate.parse("2026-01-02"), LocalDate.parse("2026-01-03"));
     // then
-    assertEquals(updated, service.updatePost("post-2", updated));
-    assertEquals(List.of(otherPost, updated), store.loadPosts());
+    Post saved = service.updatePost("post-2", updated);
+    assertEquals(2, saved.version());
+    assertEquals("New title", saved.title());
+    assertEquals(LocalDate.parse("2026-01-02"), saved.createdAt());
+    assertEquals(List.of(otherPost, originalPost, saved), store.loadPosts());
+    assertEquals(List.of(originalPost, saved), service.getPostVersions("post-2"));
+    assertEquals(List.of(otherPost, saved), service.getAllPosts());
+  }
+
+  @Test
+  void updateUsesHighestVersionAndRetainsOnlyFiveNewestVersions() throws IOException {
+    Files.writeString(file, """
+        [{"id":"post-1","version":1,"title":"Version 1","post":"Content 1",
+          "created_at":"2026-01-02"}]
+        """);
+
+    for (int version = 2; version <= 6; version++) {
+      Post selectedVersion = new Post("post-1", 1, "Version " + version, null, "Content " + version,
+          null, null, null, LocalDate.parse("2026-01-02"), null);
+      Post saved = service.updatePost("post-1", selectedVersion);
+      assertEquals(version, saved.version());
+    }
+
+    List<Post> versions = service.getPostVersions("post-1");
+    assertEquals(List.of(2, 3, 4, 5, 6), versions.stream().map(Post::version).toList());
+    assertEquals(6, service.getAllPosts().get(0).version());
+    assertEquals(5, store.loadPosts().size());
   }
 
   @Test
@@ -120,7 +151,8 @@ public class PostServiceTest {
         [{"id":"post-1","title":"Example Post","post":"Content"}]
         """;
     Files.writeString(file, contents);
-    Post updated = new Post("missing-id", "New title", null, "New content", null, null, null, null, null);
+    Post updated = new Post("missing-id", 1, "New title", null, "New content", null,
+        null, null, null, null);
     // when+then
     assertThrows(PostNotFoundException.class, () -> service.updatePost("missing-id", updated));
     assertEquals(contents, Files.readString(file));

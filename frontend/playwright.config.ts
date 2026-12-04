@@ -8,6 +8,7 @@ const appUrl = "http://127.0.0.1:3001";
 const seed = JSON.stringify([
   {
     id: "post-1",
+    version: 1,
     title: "First post",
     subtitle: "First subtitle",
     post: "First content\nwith two lines",
@@ -19,6 +20,7 @@ const seed = JSON.stringify([
   },
   {
     id: "post-2",
+    version: 1,
     title: "Second post",
     post: "Second content",
     tags: [],

@@ -33,10 +33,10 @@ class JsonFileStoreTest {
   void sortsExistingFileByCreationDateAtStartup() throws IOException {
     String contents = """
         [
-          {"id":"undated"},
-          {"id":"recent","created_at":"2026-01-03"},
-          {"id":"earlier","created_at":"1000 BC","extra":123456789.123456789},
-          {"id":"oldest","created_at":"1200 BC"}
+          {"id":"undated","version":1},
+          {"id":"recent","version":1,"created_at":"2026-01-03"},
+          {"id":"earlier","version":1,"created_at":"1000 BC","extra":123456789.123456789},
+          {"id":"oldest","version":1,"created_at":"1200 BC"}
         ]
         """;
     Path file = Files.writeString(directory.resolve("posts.json"), contents);
@@ -74,12 +74,63 @@ class JsonFileStoreTest {
           .allMatch(id -> id.version() == 4);
       JsonNode saved = context.getBean(JsonMapper.class).readTree(file);
       assertEquals("preserved", saved.get(1).get("extra").asString());
+      for (JsonNode entry : saved) {
+        assertEquals(1, entry.get("version").asInt());
+      }
     });
 
     String saved = Files.readString(file);
     contextRunner.run(context -> {
       assertThat(context).hasNotFailed();
       assertEquals(saved, Files.readString(file));
+    });
+  }
+
+  @Test
+  void retainsOnlyNewestConfiguredVersionsAtStartup() throws IOException {
+    Path file = Files.writeString(directory.resolve("posts.json"), """
+        [
+          {"id":"post-1","version":1,"title":"Version 1"},
+          {"id":"post-1","version":6,"title":"Version 6"},
+          {"id":"post-1","version":3,"title":"Version 3"},
+          {"id":"other","version":1,"title":"Other"},
+          {"id":"post-1","version":5,"title":"Version 5"},
+          {"id":"post-1","version":4,"title":"Version 4"},
+          {"id":"post-1","version":2,"title":"Version 2"}
+        ]
+        """);
+
+    runner.withPropertyValues(
+        "microcms.store.filepath=" + file,
+        "microcms.max.versions=5"
+    ).run(context -> {
+      List<Post> posts = context.getBean(JsonFileStore.class).loadPosts();
+      assertThat(posts).filteredOn(post -> post.id().equals("post-1"))
+          .extracting(Post::version).containsExactly(2, 3, 4, 5, 6);
+      assertThat(posts).filteredOn(post -> post.id().equals("other")).hasSize(1);
+    });
+
+    JsonNode saved = new JsonMapper().readTree(file);
+    assertEquals(6, saved.size());
+    for (JsonNode entry : saved) {
+      assertThat(entry.get("version").asInt() == 1
+          && entry.get("id").asString().equals("post-1")).isFalse();
+    }
+  }
+
+  @Test
+  void rejectsDuplicateSnapshotsWithoutWritingTheFile() throws IOException {
+    String contents = """
+        [
+          {"id":"post-1","version":1,"title":"First"},
+          {"id":"post-1","version":1,"title":"Duplicate"}
+        ]
+        """;
+    Path file = Files.writeString(directory.resolve("posts.json"), contents);
+
+    runner.withPropertyValues("microcms.store.filepath=" + file).run(context -> {
+      assertThat(context).hasFailed();
+      assertEquals(contents, Files.readString(file));
     });
   }
 

@@ -1,5 +1,6 @@
 export type Post = {
   id: string;
+  version: number;
   title: string;
   subtitle?: string | null;
   post: string;
@@ -21,4 +22,13 @@ export async function getPosts(): Promise<Post[]> {
 
 export async function getPostById(id: string): Promise<Post | undefined> {
   return (await getPosts()).find((post) => post.id === id);
+}
+
+export async function getPostVersions(id: string): Promise<Post[]> {
+  const postUrl = `${postsUrl.replace(/\/$/, "")}/${encodeURIComponent(id)}`;
+  const response = await fetch(`${postUrl}/versions`, { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error(`Could not load post versions (${response.status})`);
+  }
+  return response.json();
 }

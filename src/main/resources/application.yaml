@@ -3,5 +3,7 @@ spring:
     name: microcms
 
 microcms:
+  max:
+    versions: 5
   store:
     filepath: ${STORE_FILE_PATH:./store.json}

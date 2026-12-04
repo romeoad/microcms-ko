@@ -7,6 +7,7 @@ import java.util.List;
 
 public record Post(
     String id,
+    Integer version,
     String title,
     String subtitle,
     String post,

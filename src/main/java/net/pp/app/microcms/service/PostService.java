@@ -11,12 +11,17 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
 public class PostService {
   private static final Logger log = LoggerFactory.getLogger(PostService.class);
+  private static final Comparator<Post> BY_VERSION =
+      Comparator.comparingInt(Post::version);
 
   private final JsonFileStore store;
 
@@ -25,7 +30,21 @@ public class PostService {
   }
 
   public synchronized List<Post> getAllPosts() {
-    return store.loadPosts();
+    Map<String, Post> latestById = new LinkedHashMap<>();
+    for (Post post : store.loadPosts()) {
+      Post current = latestById.get(post.id());
+      if (current == null || post.version() > current.version()) {
+        latestById.put(post.id(), post);
+      }
+    }
+    return new ArrayList<>(latestById.values());
+  }
+
+  public synchronized List<Post> getPostVersions(String id) {
+    return store.loadPosts().stream()
+        .filter(post -> post.id().equals(id))
+        .sorted(Comparator.comparingInt(Post::version))
+        .toList();
   }
 
   public synchronized Post createPost(CreatePost postRequest) {
@@ -38,6 +57,7 @@ public class PostService {
 
     Post newPost = new Post(
         UUID.randomUUID().toString(),
+        1,
         postRequest.title(),
         postRequest.subtitle(),
         postRequest.post(),
@@ -66,30 +86,48 @@ public class PostService {
   }
 
   public synchronized Post updatePost(String id, Post updatedPost) {
-    List<Post> existingPosts = new ArrayList<>(store.loadPosts());
-    boolean found = false;
-
-    for (int i = 0; i < existingPosts.size(); i++) {
-      if (existingPosts.get(i).id().equals(id)) {
-        existingPosts.set(i, updatedPost);
-        found = true;
-        break;
-      }
+    if (!isValidPost(updatedPost)) {
+      throw new IllegalArgumentException("Post title and content cannot be null or blank");
     }
 
-    if (!found) {
+    List<Post> existingPosts = new ArrayList<>(store.loadPosts());
+    Post latest = existingPosts.stream()
+        .filter(post -> post.id().equals(id))
+        .max(BY_VERSION)
+        .orElse(null);
+    if (latest == null) {
       log.warn("Attempted to update non-existing post with id: {}", id);
       throw new PostNotFoundException(id);
     }
 
+    int nextVersion = Math.addExact(latest.version(), 1);
+    Post newVersion = new Post(
+        id,
+        nextVersion,
+        updatedPost.title(),
+        updatedPost.subtitle(),
+        updatedPost.post(),
+        updatedPost.tags(),
+        updatedPost.interviewee(),
+        updatedPost.author(),
+        latest.createdAt(),
+        LocalDate.now(ZoneOffset.UTC)
+    );
+    existingPosts.add(newVersion);
     store.savePosts(existingPosts);
 
-    return updatedPost;
+    return newVersion;
   }
 
   private boolean isValidPostRequest(CreatePost postRequest) {
     return postRequest != null &&
            postRequest.title() != null && !postRequest.title().isBlank() &&
            postRequest.post() != null && !postRequest.post().isBlank();
+  }
+
+  private boolean isValidPost(Post post) {
+    return post != null &&
+           post.title() != null && !post.title().isBlank() &&
+           post.post() != null && !post.post().isBlank();
   }
 }

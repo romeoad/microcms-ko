@@ -5,6 +5,7 @@ const storeFile = process.env.PLAYWRIGHT_STORE_FILE!;
 const seed = [
   {
     id: "post-1",
+    version: 1,
     title: "First post",
     subtitle: "First subtitle",
     post: "First content\nwith two lines",
@@ -16,6 +17,7 @@ const seed = [
   },
   {
     id: "post-2",
+    version: 1,
     title: "Second post",
     post: "Second content",
     tags: [],
@@ -127,7 +129,16 @@ test("creates a post and returns it in the list", async ({ page }) => {
 });
 
 test("edits a post without changing its ID or creation date", async ({ page }) => {
+  await writeFile(
+    storeFile,
+    JSON.stringify([
+      seed[0],
+      { ...seed[0], version: 2, title: "Second snapshot", post: "Second content" },
+      seed[1],
+    ]),
+  );
   await page.goto("/posts/post-1");
+  await expect(page.getByRole("heading", { name: "Second snapshot" })).toBeVisible();
   await page.getByRole("link", { name: "Update post" }).click();
   await expect(page).toHaveURL("/posts/post-1/edit");
 
@@ -137,6 +148,11 @@ test("edits a post without changing its ID or creation date", async ({ page }) =
   const save = page.getByRole("button", { name: "Save changes" });
   await expect(id).toHaveValue("post-1");
   await expect(id).not.toBeEditable();
+  const version = page.getByRole("combobox", { name: "Version", exact: true });
+  await expect(version).toHaveValue("2");
+  await expect(title).toHaveValue("Second snapshot");
+  await expect(body).toHaveValue("Second content");
+  await version.selectOption("1");
   await expect(title).toHaveValue(seed[0].title);
   await expect(body).toHaveValue(seed[0].post);
 
@@ -153,15 +169,20 @@ test("edits a post without changing its ID or creation date", async ({ page }) =
   await expect(page.getByRole("heading", { name: "Updated from UI" })).toBeVisible();
 
   const posts = JSON.parse(await readFile(storeFile, "utf8"));
-  expect(posts).toHaveLength(2);
-  expect(posts[0]).toMatchObject({
+  expect(posts).toHaveLength(4);
+  const postVersions = posts.filter((entry: { id: string }) => entry.id === "post-1");
+  expect(postVersions.map((entry: { version: number }) => entry.version)).toEqual([
+    1, 2, 3,
+  ]);
+  expect(postVersions[2]).toMatchObject({
     ...seed[0],
+    version: 3,
     title: "Updated from UI",
     post: "Updated content",
     updated_at: expect.any(String),
   });
   expect([todayBeforeSave, new Date().toISOString().slice(0, 10)]).toContain(
-    posts[0].updated_at,
+    postVersions[2].updated_at,
   );
   await page.getByRole("link", { name: /All posts/ }).click();
   await expect(page.getByRole("link", { name: "Updated from UI" })).toBeVisible();

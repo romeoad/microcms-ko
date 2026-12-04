@@ -20,10 +20,14 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
-import java.util.stream.IntStream;
 
 @Component
 public class JsonFileStore {
@@ -35,10 +39,19 @@ public class JsonFileStore {
 
   private final JsonMapper jsonMapper;
   private final Path storeFilePath;
+  private final int maxVersions;
 
-  public JsonFileStore(JsonMapper jsonMapper, @Value("${microcms.store.filepath}") String filePath) {
+  public JsonFileStore(
+      JsonMapper jsonMapper,
+      @Value("${microcms.store.filepath}") String filePath,
+      @Value("${microcms.max.versions:5}") int maxVersions
+  ) {
+    if (maxVersions < 1) {
+      throw new IllegalArgumentException("microcms.max.versions must be at least 1");
+    }
     this.jsonMapper = jsonMapper;
     this.storeFilePath = Path.of(filePath);
+    this.maxVersions = maxVersions;
     log.info("JsonFileStore initialized with store file path: {}", storeFilePath);
   }
 
@@ -64,23 +77,71 @@ public class JsonFileStore {
       throw loadFailure(e);
     }
 
-    boolean addedIds = false;
+    boolean migrated = false;
     for (int index = 0; index < posts.size(); index++) {
+      JsonNode node = contents.get(index);
+      if (!(node instanceof ObjectNode entry)) {
+        throw new IllegalArgumentException("Expected each post to be a JSON object");
+      }
+
       String id = posts.get(index).id();
       if (id == null || id.isBlank()) {
-        ObjectNode entry = (ObjectNode) contents.get(index);
         entry.put("id", UUID.randomUUID().toString());
-        addedIds = true;
+        migrated = true;
+      }
+      if (!entry.has("version")) {
+        entry.put("version", 1);
+        migrated = true;
+      } else {
+        JsonNode version = entry.get("version");
+        if (version == null || !version.isIntegralNumber() || !version.canConvertToInt()
+            || version.intValue() < 1) {
+          throw new IllegalArgumentException("Post versions must be positive integers");
+        }
       }
     }
 
+    try {
+      posts = requirePosts(jsonMapper.treeToValue(contents, POST_LIST_TYPE));
+    } catch (Exception e) {
+      throw loadFailure(e);
+    }
+
+    Set<SnapshotKey> snapshotKeys = new HashSet<>();
+    for (Post post : posts) {
+      if (post.id() == null || post.id().isBlank() || post.version() < 1) {
+        throw new IllegalArgumentException("Posts require a non-blank ID and a positive version");
+      }
+      if (!snapshotKeys.add(new SnapshotKey(post.id(), post.version()))) {
+        throw new IllegalArgumentException(
+            "Duplicate post snapshot: id=" + post.id() + ", version=" + post.version());
+      }
+    }
+
+    Map<String, List<IndexedPost>> postsById = new LinkedHashMap<>();
+    for (int index = 0; index < posts.size(); index++) {
+      Post post = posts.get(index);
+      postsById.computeIfAbsent(post.id(), ignored -> new ArrayList<>())
+          .add(new IndexedPost(index, post));
+    }
+
+    // Keep the newest configured number of versions while preserving each original JSON object.
+    List<IndexedPost> retainedPosts = new ArrayList<>();
+    for (List<IndexedPost> history : postsById.values()) {
+      List<IndexedPost> newestVersions = history.stream()
+          .sorted(Comparator.comparingInt((IndexedPost entry) -> entry.post().version()).reversed())
+          .limit(maxVersions)
+          .sorted(Comparator.comparingInt(entry -> entry.post().version()))
+          .toList();
+      retainedPosts.addAll(newestVersions);
+    }
+
     // Reorder the original entries to preserve fields and date strings in the file.
-    List<JsonNode> sortedEntries = IntStream.range(0, posts.size())
-        .boxed()
-        .sorted(Comparator.comparing(posts::get, BY_CREATED_AT))
-        .map(contents::get)
+    List<JsonNode> sortedEntries = retainedPosts.stream()
+        .sorted(Comparator.comparing(IndexedPost::post, BY_CREATED_AT))
+        .map(entry -> contents.get(entry.index()))
         .toList();
-    if (addedIds || !sortedEntries.equals(contents.values())) {
+    if (migrated || !sortedEntries.equals(contents.values())) {
       writeStore(sortedEntries);
     }
   }
@@ -97,7 +158,30 @@ public class JsonFileStore {
   }
 
   public void savePosts(List<Post> posts) {
-    writeStore(posts.stream().sorted(BY_CREATED_AT).toList());
+    writeStore(retainLatestVersions(posts));
+  }
+
+  private List<Post> retainLatestVersions(List<Post> posts) {
+    Map<String, List<Post>> postsById = new LinkedHashMap<>();
+    Set<SnapshotKey> snapshotKeys = new HashSet<>();
+    for (Post post : requirePosts(posts)) {
+      if (post.id() == null || post.id().isBlank() || post.version() < 1) {
+        throw new IllegalArgumentException("Posts require a non-blank ID and a positive version");
+      }
+      if (!snapshotKeys.add(new SnapshotKey(post.id(), post.version()))) {
+        throw new IllegalArgumentException(
+            "Duplicate post snapshot: id=" + post.id() + ", version=" + post.version());
+      }
+      postsById.computeIfAbsent(post.id(), ignored -> new ArrayList<>()).add(post);
+    }
+
+    return postsById.values().stream()
+        .flatMap(history -> history.stream()
+            .sorted(Comparator.comparingInt(Post::version).reversed())
+            .limit(maxVersions)
+            .sorted(Comparator.comparingInt(Post::version)))
+        .sorted(BY_CREATED_AT)
+        .toList();
   }
 
   private void requireStoreFile() {
@@ -146,5 +230,11 @@ public class JsonFileStore {
         }
       }
     }
+  }
+
+  private record SnapshotKey(String id, int version) {
+  }
+
+  private record IndexedPost(int index, Post post) {
   }
 }

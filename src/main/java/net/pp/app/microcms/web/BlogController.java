@@ -30,6 +30,11 @@ public class BlogController {
     return postService.getAllPosts();
   }
 
+  @GetMapping("/{id}/versions")
+  public List<Post> getPostVersions(@PathVariable String id) {
+    return postService.getPostVersions(id);
+  }
+
   @PostMapping("/")
   public ResponseEntity<Post> createPost(@RequestBody CreatePost request) {
     Post created = postService.createPost(request);
