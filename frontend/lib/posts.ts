@@ -1,0 +1,20 @@
+export type Post = {
+  id: string;
+  title: string;
+  subtitle?: string | null;
+  post: string;
+  tags?: string[] | null;
+  interviewee?: string | null;
+  author?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export const postsUrl =
+  process.env.BLOG_API_URL ?? "http://localhost:8080/api/posts/";
+
+export async function getPosts(): Promise<Post[]> {
+  const response = await fetch(postsUrl, { cache: "no-store" });
+  if (!response.ok) throw new Error(`Could not load posts (${response.status})`);
+  return response.json();
+}
