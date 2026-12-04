@@ -13,6 +13,7 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -21,6 +22,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
 import java.util.List;
+import java.util.UUID;
 import java.util.stream.IntStream;
 
 @Component
@@ -62,13 +64,23 @@ public class JsonFileStore {
       throw loadFailure(e);
     }
 
+    boolean addedIds = false;
+    for (int index = 0; index < posts.size(); index++) {
+      String id = posts.get(index).id();
+      if (id == null || id.isBlank()) {
+        ObjectNode entry = (ObjectNode) contents.get(index);
+        entry.put("id", UUID.randomUUID().toString());
+        addedIds = true;
+      }
+    }
+
     // Reorder the original entries to preserve fields and date strings in the file.
     List<JsonNode> sortedEntries = IntStream.range(0, posts.size())
         .boxed()
         .sorted(Comparator.comparing(posts::get, BY_CREATED_AT))
         .map(contents::get)
         .toList();
-    if (!sortedEntries.equals(contents.values())) {
+    if (addedIds || !sortedEntries.equals(contents.values())) {
       writeStore(sortedEntries);
     }
   }
