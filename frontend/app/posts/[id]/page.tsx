@@ -60,7 +60,7 @@ export default async function PostPage({
           <dd>{post.updated_at || "—"}</dd>
         </div>
       </dl>
-      <h2>Post</h2>
+      <hr/>
       <div className="post-content">{post.post}</div>
       <div className="post-actions">
         <Link
