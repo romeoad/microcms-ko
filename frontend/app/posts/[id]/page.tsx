@@ -62,6 +62,13 @@ export default async function PostPage({
       </dl>
       <hr/>
       <div className="post-content">{post.post}</div>
+      {post.image && (
+        <img
+          className="post-image"
+          src={`/api/posts/${encodeURIComponent(post.id)}/images`}
+          alt={`Image attached to ${post.title}`}
+        />
+      )}
       <div className="post-actions">
         <Link
           className="button"

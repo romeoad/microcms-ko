@@ -1,6 +1,7 @@
 export type Post = {
   id: string;
   version: number;
+  image?: string | null;
   title: string;
   subtitle?: string | null;
   post: string;
@@ -14,6 +15,10 @@ export type Post = {
 export const postsUrl =
   process.env.BLOG_API_URL ?? "http://localhost:8080/api/posts/";
 
+export function postApiUrl(id: string) {
+  return `${postsUrl.replace(/\/$/, "")}/${encodeURIComponent(id)}`;
+}
+
 export async function getPosts(): Promise<Post[]> {
   const response = await fetch(postsUrl, { cache: "no-store" });
   if (!response.ok) throw new Error(`Could not load posts (${response.status})`);
@@ -25,8 +30,7 @@ export async function getPostById(id: string): Promise<Post | undefined> {
 }
 
 export async function getPostVersions(id: string): Promise<Post[]> {
-  const postUrl = `${postsUrl.replace(/\/$/, "")}/${encodeURIComponent(id)}`;
-  const response = await fetch(`${postUrl}/versions`, { cache: "no-store" });
+  const response = await fetch(`${postApiUrl(id)}/versions`, { cache: "no-store" });
   if (!response.ok) {
     throw new Error(`Could not load post versions (${response.status})`);
   }

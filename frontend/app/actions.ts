@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { postsUrl } from "@/lib/posts";
+import { postApiUrl, postsUrl } from "@/lib/posts";
 
 function readPostForm(formData: FormData) {
   function text(name: string) {
@@ -34,8 +34,18 @@ function postContents(values: PostFormValues) {
   };
 }
 
-function postApiUrl(id: string) {
-  return `${postsUrl.replace(/\/$/, "")}/${encodeURIComponent(id)}`;
+function getImageFile(formData: FormData): File | undefined {
+  const value = formData.get("image");
+  return value instanceof File && value.size > 0 ? value : undefined;
+}
+
+async function postImage(id: string, image: File) {
+  const imageForm = new FormData();
+  imageForm.set("image", image, image.name);
+  return fetch(`${postApiUrl(id)}/images`, {
+    method: "POST",
+    body: imageForm,
+  });
 }
 
 export async function createPost(
@@ -46,6 +56,7 @@ export async function createPost(
   if (!values.title.trim() || !values.post.trim()) {
     return { error: "Title and post are required.", values };
   }
+  const image = getImageFile(formData);
 
   let response: Response;
   try {
@@ -63,6 +74,19 @@ export async function createPost(
   }
 
   const created: { id: string } = await response.json();
+  if (image) {
+    let uploaded = false;
+    try {
+      const uploadResponse = await postImage(created.id, image);
+      uploaded = uploadResponse.ok;
+    } catch {
+      uploaded = false;
+    }
+    if (!uploaded) {
+      revalidatePath("/");
+      redirect(`/posts/${encodeURIComponent(created.id)}/edit?imageUploadError=1`);
+    }
+  }
   revalidatePath("/");
   redirect(`/posts/${created.id}`);
 }
@@ -104,6 +128,39 @@ export async function updatePost(
   revalidatePath("/");
   revalidatePath(detailPath);
   redirect(detailPath);
+}
+
+export async function uploadPostImage(
+  id: string,
+  _initialState: string | null,
+  formData: FormData,
+): Promise<string | null> {
+  const image = getImageFile(formData);
+  if (!image) return "Choose an image to upload.";
+
+  let response: Response;
+  try {
+    response = await postImage(id, image);
+  } catch {
+    return "Could not connect to the image service.";
+  }
+
+  if (!response.ok) {
+    if (response.status === 413) {
+      return "The selected image is larger than the configured maximum size.";
+    }
+    if (response.status === 400) {
+      return "Choose a valid JPEG, PNG, or GIF image within the configured size range.";
+    }
+    if (response.status === 503) {
+      return "The image store is currently inaccessible.";
+    }
+    return `Could not upload image (${response.status}).`;
+  }
+
+  revalidatePath("/");
+  revalidatePath(`/posts/${encodeURIComponent(id)}`);
+  redirect(`/posts/${encodeURIComponent(id)}`);
 }
 
 export async function deletePost(

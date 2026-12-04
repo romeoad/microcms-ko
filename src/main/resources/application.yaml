@@ -5,5 +5,9 @@ spring:
 microcms:
   max:
     versions: 5
+  uploads: ${UPLOADS_PATH:./uploads}
+  image:
+    min: ${MICROCMS_IMAGE_MIN:4KB}
+    max: ${MICROCMS_IMAGE_MAX:200KB}
   store:
     filepath: ${STORE_FILE_PATH:./store.json}

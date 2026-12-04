@@ -1,9 +1,11 @@
 import { defineConfig } from "@playwright/test";
-import { resolve } from "node:path";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 
 const root = resolve(process.cwd(), "..");
 const storeFile = resolve(process.cwd(), ".playwright-store.json");
+const uploadsDir = mkdtempSync(join(tmpdir(), "microcms-playwright-uploads-"));
 const appUrl = "http://127.0.0.1:3001";
 const seed = JSON.stringify([
   {
@@ -30,6 +32,7 @@ const seed = JSON.stringify([
 ]);
 
 process.env.PLAYWRIGHT_STORE_FILE = storeFile;
+process.env.PLAYWRIGHT_UPLOADS_PATH = uploadsDir;
 writeFileSync(storeFile, seed);
 
 export default defineConfig({
@@ -48,6 +51,7 @@ export default defineConfig({
       env: {
         SERVER_PORT: "8081",
         STORE_FILE_PATH: storeFile,
+        UPLOADS_PATH: uploadsDir,
       },
       reuseExistingServer: false,
       timeout: 120_000,

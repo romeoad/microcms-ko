@@ -3,10 +3,13 @@ package net.pp.app.microcms.service;
 import net.pp.app.microcms.model.CreatePost;
 import net.pp.app.microcms.model.Post;
 import net.pp.app.microcms.store.JsonFileStore;
+import net.pp.app.microcms.store.PostImageStore;
 import net.pp.app.microcms.exception.PostNotFoundException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.util.unit.DataSize;
 
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -24,9 +27,20 @@ public class PostService {
       Comparator.comparingInt(Post::version);
 
   private final JsonFileStore store;
+  private final PostImageStore imageStore;
+
+  @Autowired
+  public PostService(JsonFileStore store, PostImageStore imageStore) {
+    this.store = store;
+    this.imageStore = imageStore;
+  }
 
   public PostService(JsonFileStore store) {
-    this.store = store;
+    this(
+        store,
+        new PostImageStore("./uploads", DataSize.ofKilobytes(4), DataSize.ofKilobytes(200))
+    );
+    this.imageStore.initialize();
   }
 
   public synchronized List<Post> getAllPosts() {
@@ -37,13 +51,16 @@ public class PostService {
         latestById.put(post.id(), post);
       }
     }
-    return new ArrayList<>(latestById.values());
+    return latestById.values().stream()
+        .map(this::withResolvedImage)
+        .toList();
   }
 
   public synchronized List<Post> getPostVersions(String id) {
     return store.loadPosts().stream()
         .filter(post -> post.id().equals(id))
         .sorted(Comparator.comparingInt(Post::version))
+        .map(this::withResolvedImage)
         .toList();
   }
 
@@ -76,6 +93,14 @@ public class PostService {
 
   public synchronized void deletePost(String id) {
     List<Post> existingPosts = new ArrayList<>(store.loadPosts());
+    Post latest = existingPosts.stream()
+        .filter(post -> post.id().equals(id))
+        .max(BY_VERSION)
+        .orElse(null);
+    if (latest == null) {
+      throw new PostNotFoundException(id);
+    }
+    String imageFilename = imageStore.findImageFilename(id, latest.image());
     boolean removed = existingPosts.removeIf(post -> post.id().equals(id));
 
     if (!removed) {
@@ -83,6 +108,44 @@ public class PostService {
     }
 
     store.savePosts(existingPosts);
+    imageStore.deleteImage(id, imageFilename);
+  }
+
+  public synchronized String uploadImage(String id, byte[] bytes) {
+    List<Post> existingPosts = new ArrayList<>(store.loadPosts());
+    Post latest = existingPosts.stream()
+        .filter(post -> post.id().equals(id))
+        .max(BY_VERSION)
+        .orElse(null);
+    if (latest == null) {
+      throw new PostNotFoundException(id);
+    }
+
+    String previousFilename = imageStore.findImageFilename(id, latest.image());
+    PostImageStore.Replacement replacement =
+        imageStore.replaceImage(id, bytes, previousFilename);
+    List<Post> updatedPosts = existingPosts.stream()
+        .map(post -> post.id().equals(id) ? withImage(post, replacement.filename()) : post)
+        .toList();
+    try {
+      store.savePosts(updatedPosts);
+    } catch (RuntimeException exception) {
+      imageStore.rollbackReplacement(replacement);
+      throw exception;
+    }
+    imageStore.completeReplacement(replacement);
+    return replacement.filename();
+  }
+
+  public synchronized PostImageStore.ImageContent getPostImage(String id) {
+    Post latest = store.loadPosts().stream()
+        .filter(post -> post.id().equals(id))
+        .max(BY_VERSION)
+        .orElse(null);
+    if (latest == null) {
+      return null;
+    }
+    return imageStore.readImage(id, latest.image());
   }
 
   public synchronized Post updatePost(String id, Post updatedPost) {
@@ -111,7 +174,8 @@ public class PostService {
         updatedPost.interviewee(),
         updatedPost.author(),
         latest.createdAt(),
-        LocalDate.now(ZoneOffset.UTC)
+        LocalDate.now(ZoneOffset.UTC),
+        latest.image()
     );
     existingPosts.add(newVersion);
     store.savePosts(existingPosts);
@@ -129,5 +193,28 @@ public class PostService {
     return post != null &&
            post.title() != null && !post.title().isBlank() &&
            post.post() != null && !post.post().isBlank();
+  }
+
+  private Post withResolvedImage(Post post) {
+    String filename = imageStore.findImageFilename(post.id(), post.image());
+    return filename == null || filename.equals(post.image())
+        ? post
+        : withImage(post, filename);
+  }
+
+  private static Post withImage(Post post, String filename) {
+    return new Post(
+        post.id(),
+        post.version(),
+        post.title(),
+        post.subtitle(),
+        post.post(),
+        post.tags(),
+        post.interviewee(),
+        post.author(),
+        post.createdAt(),
+        post.updatedAt(),
+        filename
+    );
   }
 }

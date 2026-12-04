@@ -3,6 +3,10 @@ package net.pp.app.microcms.web;
 import net.pp.app.microcms.model.CreatePost;
 import net.pp.app.microcms.model.Post;
 import net.pp.app.microcms.service.PostService;
+import net.pp.app.microcms.store.PostImageStore;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -10,9 +14,13 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
 import java.net.URI;
 import java.util.List;
 
@@ -33,6 +41,30 @@ public class BlogController {
   @GetMapping("/{id}/versions")
   public List<Post> getPostVersions(@PathVariable String id) {
     return postService.getPostVersions(id);
+  }
+
+  @PostMapping(path = "/{id}/images", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  public ResponseEntity<Void> uploadPostImage(
+      @PathVariable String id,
+      @RequestPart("image") MultipartFile image
+  ) throws IOException {
+    if (image.isEmpty()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An image file is required");
+    }
+    postService.uploadImage(id, image.getBytes());
+    return ResponseEntity.noContent().build();
+  }
+
+  @GetMapping("/{id}/images")
+  public ResponseEntity<byte[]> getPostImage(@PathVariable String id) {
+    PostImageStore.ImageContent image = postService.getPostImage(id);
+    if (image == null) {
+      return ResponseEntity.notFound().build();
+    }
+    return ResponseEntity.ok()
+        .contentType(image.mediaType())
+        .cacheControl(CacheControl.noStore())
+        .body(image.bytes());
   }
 
   @PostMapping("/")

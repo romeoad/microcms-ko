@@ -17,3 +17,5 @@ as nextjs is not very familiar to me.
 Post versioning was planned and implemented with OpenCode entirely. It was used to plan the changes, generate code and tests, 
 and to refactor the code. Further improvements to the post storage is possible, the most notable would be placing posts
 in a database storage instead of a flat file. This would allow for more efficient storage and retrieval of posts, as well as better scalability and performance.
+
+Image upload to directory/file storage was implemented with OpenCode.

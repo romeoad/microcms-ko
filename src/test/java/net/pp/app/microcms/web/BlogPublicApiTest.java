@@ -10,11 +10,16 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import java.io.IOException;
+import java.io.ByteArrayOutputStream;
+import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import javax.imageio.ImageIO;
 
 import static io.restassured.RestAssured.given;
 import static io.restassured.http.ContentType.JSON;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.hamcrest.Matchers.blankOrNullString;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.emptyString;
@@ -35,10 +40,17 @@ class BlogPublicApiTest {
   @DynamicPropertySource
   static void storePath(DynamicPropertyRegistry registry) {
     registry.add("microcms.store.filepath", () -> directory.resolve("posts.json").toString());
+    registry.add("microcms.uploads", () -> directory.resolve("uploads").toString());
   }
 
   @BeforeEach
   void seedStore() throws IOException {
+    Path uploads = directory.resolve("uploads");
+    try (var files = Files.list(uploads)) {
+      for (Path file : files.toList()) {
+        Files.deleteIfExists(file);
+      }
+    }
     Files.writeString(directory.resolve("posts.json"), """
         [
           {"id":"post-2","version":1,"title":"Second post","post":"Second content"},
@@ -105,6 +117,79 @@ class BlogPublicApiTest {
   }
 
   @Test
+  void uploadsAndReplacesImagesAcrossEveryPostVersion() throws IOException {
+    Files.writeString(directory.resolve("posts.json"), """
+        [
+          {"id":"post-1","version":1,"title":"First version","post":"Content"},
+          {"id":"post-1","version":2,"title":"Second version","post":"Updated content"}
+        ]
+        """);
+    byte[] jpeg = imageBytes("jpeg", 4096);
+    byte[] png = imageBytes("png", 4096);
+
+    request().multiPart("image", "misleading.bin", jpeg, "application/octet-stream")
+        .post(POSTS + "post-1/images")
+        .then().statusCode(204);
+
+    Path jpegPath = directory.resolve("uploads/post-1.jpg");
+    org.junit.jupiter.api.Assertions.assertTrue(Files.exists(jpegPath));
+    request().get(POSTS + "post-1/versions")
+        .then().statusCode(200)
+        .body("image", contains("post-1.jpg", "post-1.jpg"));
+    var jpegResponse = request().get(POSTS + "post-1/images")
+        .then().statusCode(200).contentType("image/jpeg").extract().asByteArray();
+    assertArrayEquals(jpeg, jpegResponse);
+
+    request().multiPart("image", "replacement.png", png, "image/png")
+        .post(POSTS + "post-1/images")
+        .then().statusCode(204);
+
+    Path pngPath = directory.resolve("uploads/post-1.png");
+    org.junit.jupiter.api.Assertions.assertTrue(Files.exists(pngPath));
+    org.junit.jupiter.api.Assertions.assertFalse(Files.exists(jpegPath));
+    request().get(POSTS + "post-1/versions")
+        .then().statusCode(200)
+        .body("image", contains("post-1.png", "post-1.png"));
+    var pngResponse = request().get(POSTS + "post-1/images")
+        .then().statusCode(200).contentType("image/png").extract().asByteArray();
+    assertArrayEquals(png, pngResponse);
+  }
+
+  @Test
+  void enforcesConfiguredInclusiveImageSizeLimits() throws IOException {
+    byte[] tooSmall = imageBytes("png", 4095);
+    byte[] minimum = imageBytes("png", 4096);
+    byte[] maximum = imageBytes("png", 200 * 1024);
+    byte[] tooLarge = imageBytes("png", 200 * 1024 + 1);
+
+    request().multiPart("image", "small.png", tooSmall, "image/png")
+        .post(POSTS + "post-1/images")
+        .then().statusCode(400);
+    request().multiPart("image", "minimum.png", minimum, "image/png")
+        .post(POSTS + "post-1/images")
+        .then().statusCode(204);
+    request().multiPart("image", "maximum.png", maximum, "image/png")
+        .post(POSTS + "post-1/images")
+        .then().statusCode(204);
+    request().multiPart("image", "large.png", tooLarge, "image/png")
+        .post(POSTS + "post-1/images")
+        .then().statusCode(413);
+  }
+
+  @Test
+  void findsManuallyPlacedImagesByPostId() throws IOException {
+    byte[] png = imageBytes("png", 4096);
+    Files.write(directory.resolve("uploads/post-2.png"), png);
+
+    request().get(POSTS)
+        .then().statusCode(200)
+        .body("[1].image", equalTo("post-2.png"));
+    var image = request().get(POSTS + "post-2/images")
+        .then().statusCode(200).contentType("image/png").extract().asByteArray();
+    assertArrayEquals(png, image);
+  }
+
+  @Test
   void createsPostAndListsIt() {
     String id = request().contentType(JSON)
         .body("""
@@ -143,5 +228,18 @@ class BlogPublicApiTest {
 
   private RequestSpecification request() {
     return given().baseUri("http://localhost").port(port);
+  }
+
+  private static byte[] imageBytes(String format, int size) throws IOException {
+    ByteArrayOutputStream output = new ByteArrayOutputStream();
+    BufferedImage image = new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB);
+    if (!ImageIO.write(image, format, output)) {
+      throw new IllegalArgumentException("Unsupported test image format: " + format);
+    }
+    byte[] encoded = output.toByteArray();
+    if (encoded.length > size) {
+      throw new IllegalArgumentException("Test image is larger than requested size");
+    }
+    return Arrays.copyOf(encoded, size);
   }
 }

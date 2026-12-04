@@ -5,10 +5,12 @@ import { getPostVersions } from "@/lib/posts";
 
 export default async function EditPostPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ imageUploadError?: string | string[] }>;
 }) {
-  const { id } = await params;
+  const [{ id }, query] = await Promise.all([params, searchParams]);
   const versions = await getPostVersions(id);
   if (versions.length === 0) notFound();
   const post = versions.reduce((latest, version) =>
@@ -21,7 +23,11 @@ export default async function EditPostPage({
         <Link href={`/posts/${encodeURIComponent(post.id)}`}>← Back to post</Link>
       </p>
       <h1>Edit post</h1>
-      <PostForm post={post} versions={versions} />
+      <PostForm
+        post={post}
+        versions={versions}
+        imageUploadError={query.imageUploadError === "1"}
+      />
     </main>
   );
 }

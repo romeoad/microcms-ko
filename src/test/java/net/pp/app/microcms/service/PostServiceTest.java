@@ -1,14 +1,16 @@
 package net.pp.app.microcms.service;
 
-import net.pp.app.microcms.model.CreatePost;
-import net.pp.app.microcms.model.Post;
-import net.pp.app.microcms.store.JsonFileStore;
 import net.pp.app.microcms.exception.PostNotFoundException;
 import net.pp.app.microcms.exception.StoreException;
 import net.pp.app.microcms.exception.StoreUnavailableException;
+import net.pp.app.microcms.model.CreatePost;
+import net.pp.app.microcms.model.Post;
+import net.pp.app.microcms.store.JsonFileStore;
+import net.pp.app.microcms.store.PostImageStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.util.unit.DataSize;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
@@ -28,6 +30,7 @@ public class PostServiceTest {
 
   private Path file;
   private JsonFileStore store;
+  private PostImageStore imageStore;
   private PostService service;
   private final JsonMapper mapper = new JsonMapper();
 
@@ -35,7 +38,13 @@ public class PostServiceTest {
   void setup() {
     file = directory.resolve("posts.json");
     store = new JsonFileStore(mapper, file.toString(), 5);
-    service = new PostService(store);
+    imageStore = new PostImageStore(
+        directory.resolve("images").toString(),
+        DataSize.ofKilobytes(4),
+        DataSize.ofKilobytes(200)
+    );
+    imageStore.initialize();
+    service = new PostService(store, imageStore);
   }
 
   @Test
@@ -96,7 +105,7 @@ public class PostServiceTest {
     service.createPost(request);
     //then
     assertTrue(store.loadPosts().stream()
-        .anyMatch(post -> post.title().equals("post-101") && post.version() == 1));
+                   .anyMatch(post -> post.title().equals("post-101") && post.version() == 1));
   }
 
   @Test

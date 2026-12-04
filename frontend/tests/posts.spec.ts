@@ -1,7 +1,17 @@
 import { expect, test } from "@playwright/test";
-import { readFile, unlink, writeFile } from "node:fs/promises";
+import { readFile, readdir, rm, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 const storeFile = process.env.PLAYWRIGHT_STORE_FILE!;
+const uploadsDir = process.env.PLAYWRIGHT_UPLOADS_PATH!;
+const tinyPng = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/r9sAAAAASUVORK5CYII=",
+  "base64",
+);
+const minimumPng = Buffer.concat([
+  tinyPng,
+  Buffer.alloc(Math.max(0, 4096 - tinyPng.length)),
+]);
 const seed = [
   {
     id: "post-1",
@@ -28,10 +38,14 @@ const seed = [
 
 test.beforeEach(async () => {
   await writeFile(storeFile, JSON.stringify(seed));
+  for (const filename of await readdir(uploadsDir)) {
+    await unlink(join(uploadsDir, filename));
+  }
 });
 
 test.afterAll(async () => {
   await unlink(storeFile).catch(() => {});
+  await rm(uploadsDir, { recursive: true, force: true });
 });
 
 test("lists posts and opens full post details", async ({ page }) => {
@@ -126,6 +140,64 @@ test("creates a post and returns it in the list", async ({ page }) => {
 
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Created from UI" })).toBeVisible();
+});
+
+test("creates a post with an image and displays it after the post text", async ({
+  page,
+}) => {
+  await page.goto("/new-post");
+  await page.getByLabel("Title", { exact: true }).fill("Post with image");
+  await page.getByLabel("Post", { exact: true }).fill("Image post body");
+  await page.getByLabel(/Picture/).setInputFiles({
+    name: "cover.png",
+    mimeType: "image/png",
+    buffer: minimumPng,
+  });
+  await page.getByRole("button", { name: "Create post" }).click();
+
+  await expect(page).toHaveURL(/\/posts\/.+/);
+  const image = page.locator(".post-image");
+  await expect(image).toBeVisible();
+  await expect(image).toHaveJSProperty("naturalWidth", 1);
+  await expect(page.locator(".post-content")).toHaveText("Image post body");
+  expect(
+    await image.evaluate((element) => element.previousElementSibling?.className),
+  ).toBe("post-content");
+
+  const postId = new URL(page.url()).pathname.split("/").at(-1)!;
+  const posts = JSON.parse(await readFile(storeFile, "utf8"));
+  expect(posts.find((post: { id: string }) => post.id === postId).image).toBe(
+    `${postId}.png`,
+  );
+});
+
+test("uploads an image from the edit page and references every version", async ({
+  page,
+}) => {
+  await writeFile(
+    storeFile,
+    JSON.stringify([
+      seed[0],
+      { ...seed[0], version: 2, title: "Latest first post" },
+      seed[1],
+    ]),
+  );
+  await page.goto("/posts/post-1/edit");
+  await page.getByLabel("Picture", { exact: true }).setInputFiles({
+    name: "attached.png",
+    mimeType: "image/png",
+    buffer: minimumPng,
+  });
+  await page.getByRole("button", { name: "Upload image" }).click();
+
+  await expect(page).toHaveURL("/posts/post-1");
+  await expect(page.locator(".post-image")).toHaveJSProperty("naturalWidth", 1);
+  const posts = JSON.parse(await readFile(storeFile, "utf8"));
+  expect(posts.filter((post: { id: string }) => post.id === "post-1")
+    .map((post: { image: string }) => post.image)).toEqual([
+    "post-1.png",
+    "post-1.png",
+  ]);
 });
 
 test("edits a post without changing its ID or creation date", async ({ page }) => {
