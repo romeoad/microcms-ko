@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -114,7 +115,8 @@ public class PostServiceTest {
     Files.writeString(file, """
         [
           {"id":"post-1","version":1,"title":"Other post","post":"Other content","created_at":"2026-01-01"},
-          {"id":"post-2","version":1,"title":"Old title","post":"Old content","created_at":"2026-01-02"}
+          {"id":"post-2","version":1,"title":"Old title","post":"Old content",
+           "created_at":"2026-01-02","updated_at":"2026-01-02"}
         ]
         """);
     // when
@@ -137,13 +139,17 @@ public class PostServiceTest {
   void updateUsesHighestVersionAndRetainsOnlyFiveNewestVersions() throws IOException {
     Files.writeString(file, """
         [{"id":"post-1","version":1,"title":"Version 1","post":"Content 1",
-          "created_at":"2026-01-02"}]
+          "created_at":"2026-01-02","updated_at":"2026-01-02"}]
         """);
 
     for (int version = 2; version <= 6; version++) {
-      Post selectedVersion = new Post("post-1", 1, "Version " + version, null, "Content " + version,
-          null, null, null, LocalDate.parse("2026-01-02"), null);
-      Post saved = service.updatePost("post-1", selectedVersion);
+      Post selectedVersion = store.loadPosts().stream()
+          .filter(post -> post.id().equals("post-1"))
+          .max((first, second) -> Integer.compare(first.version(), second.version()))
+          .orElseThrow();
+      Post update = new Post("post-1", selectedVersion.version(), "Version " + version, null,
+          "Content " + version, null, null, null, selectedVersion.createdAt(), selectedVersion.updatedAt());
+      Post saved = service.updatePost("post-1", update);
       assertEquals(version, saved.version());
     }
 
@@ -165,5 +171,56 @@ public class PostServiceTest {
     // when+then
     assertThrows(PostNotFoundException.class, () -> service.updatePost("missing-id", updated));
     assertEquals(contents, Files.readString(file));
+  }
+
+  @Test
+  void rejectsAnUpdateBasedOnAnOlderSnapshotWhenThePostWasEditedLater() throws IOException {
+    String contents = """
+        [
+          {"id":"post-1","version":1,"title":"First edit","post":"First content",
+           "created_at":"2026-01-01","updated_at":"2026-01-10"},
+          {"id":"post-1","version":2,"title":"Current edit","post":"Current content",
+           "created_at":"2026-01-01","updated_at":"2026-02-10"}
+        ]
+        """;
+    Files.writeString(file, contents);
+    Post staleUpdate = new Post("post-1", 1, "Stale title", null, "Stale content",
+        null, null, null, LocalDate.parse("2026-01-01"), LocalDate.parse("2026-01-10"));
+
+    assertThrows(IllegalArgumentException.class, () -> service.updatePost("post-1", staleUpdate));
+    assertEquals(contents, Files.readString(file));
+  }
+
+  @Test
+  void acceptsAnUpdateWhoseTimestampMatchesOrFollowsTheLatestEdit() throws IOException {
+    Files.writeString(file, """
+        [{"id":"post-1","version":1,"title":"Current edit","post":"Current content",
+          "created_at":"2026-01-01","updated_at":"2026-02-10"}]
+        """);
+
+    Post sameTimestampUpdate = new Post("post-1", 1, "Same-day title", null, "Same-day content",
+        null, null, null, LocalDate.parse("2026-01-01"), LocalDate.parse("2026-02-10"));
+    Post sameTimestampSaved = service.updatePost("post-1", sameTimestampUpdate);
+    assertEquals(2, sameTimestampSaved.version());
+
+    Post newerTimestampUpdate = new Post("post-1", 2, "Newer title", null, "Newer content",
+        null, null, null, LocalDate.parse("2026-01-01"), LocalDate.now(ZoneOffset.UTC).plusDays(1));
+    Post newerTimestampSaved = service.updatePost("post-1", newerTimestampUpdate);
+    assertEquals(3, newerTimestampSaved.version());
+  }
+
+  @Test
+  void allowsUpdatesFromClientsThatDoNotSendAnUpdatedTimestamp() throws IOException {
+    Files.writeString(file, """
+        [{"id":"post-1","version":1,"title":"Current edit","post":"Current content",
+          "created_at":"2026-01-01","updated_at":"2026-02-10"}]
+        """);
+    Post updateWithoutTimestamp = new Post("post-1", 1, "Updated title", null, "Updated content",
+        null, null, null, LocalDate.parse("2026-01-01"), null);
+
+    Post saved = service.updatePost("post-1", updateWithoutTimestamp);
+
+    assertEquals(2, saved.version());
+    assertEquals("Updated title", saved.title());
   }
 }
