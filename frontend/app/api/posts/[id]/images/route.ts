@@ -1,13 +1,14 @@
 import { postApiUrl } from "@/lib/posts";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
+  const query = new URL(request.url).search;
   let upstream: Response;
   try {
-    upstream = await fetch(`${postApiUrl(id)}/images`, { cache: "no-store" });
+    upstream = await fetch(`${postApiUrl(id)}/images${query}`, { cache: "no-store" });
   } catch {
     return new Response(null, { status: 502 });
   }
@@ -19,4 +20,23 @@ export async function GET(
     status: upstream.status,
     headers,
   });
+}
+
+export async function DELETE(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id } = await params;
+  const query = new URL(request.url).search;
+  let upstream: Response;
+  try {
+    upstream = await fetch(`${postApiUrl(id)}/images${query}`, {
+      method: "DELETE",
+      cache: "no-store",
+    });
+  } catch {
+    return new Response(null, { status: 502 });
+  }
+
+  return new Response(null, { status: upstream.status });
 }

@@ -268,11 +268,11 @@ test("creates a post with an image and displays it after the post text", async (
   const postId = new URL(page.url()).pathname.split("/").at(-1)!;
   const posts = JSON.parse(await readFile(storeFile, "utf8"));
   expect(posts.find((post: { id: string }) => post.id === postId).image).toBe(
-    `${postId}.png`,
+    `${postId}-v1.png`,
   );
 });
 
-test("uploads an image from the edit page and references every version", async ({
+test("uploads and removes an image only for the selected post version", async ({
   page,
 }) => {
   await writeFile(
@@ -284,6 +284,8 @@ test("uploads an image from the edit page and references every version", async (
     ]),
   );
   await page.goto("/posts/post-1/edit");
+  const version = page.getByRole("combobox", { name: "Version", exact: true });
+  await version.selectOption("1");
   await page.getByLabel("Picture", { exact: true }).setInputFiles({
     name: "attached.png",
     mimeType: "image/png",
@@ -291,14 +293,30 @@ test("uploads an image from the edit page and references every version", async (
   });
   await page.getByRole("button", { name: "Upload image" }).click();
 
-  await expect(page).toHaveURL("/posts/post-1");
-  await expect(page.locator(".post-image")).toHaveJSProperty("naturalWidth", 1);
+  await expect(page).toHaveURL("/posts/post-1/edit?version=1");
+  await expect(page.locator(".post-image-preview")).toHaveJSProperty(
+    "naturalWidth",
+    1,
+  );
   const posts = JSON.parse(await readFile(storeFile, "utf8"));
   expect(posts.filter((post: { id: string }) => post.id === "post-1")
-    .map((post: { image: string }) => post.image)).toEqual([
-    "post-1.png",
-    "post-1.png",
+    .map((post: { image?: string }) => post.image ?? null)).toEqual([
+    "post-1-v1.png",
+    null,
   ]);
+
+  await page.goto("/posts/post-1");
+  await expect(page.locator(".post-image")).toHaveCount(0);
+
+  await page.goto("/posts/post-1/edit?version=1");
+  await expect(page.locator(".post-image-preview")).toBeVisible();
+  await page.getByRole("button", { name: "Remove image" }).click();
+  await expect(page).toHaveURL("/posts/post-1/edit?version=1");
+  await expect(page.locator(".post-image-preview")).toHaveCount(0);
+  expect(JSON.parse(await readFile(storeFile, "utf8"))
+    .filter((post: { id: string }) => post.id === "post-1")
+    .map((post: { image?: string }) => post.image ?? null)).toEqual([null, null]);
+  await expect(readdir(uploadsDir)).resolves.toEqual([]);
 });
 
 test("edits a post without changing its ID or creation date", async ({ page }) => {

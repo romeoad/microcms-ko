@@ -56,11 +56,51 @@ public class PostImageStore {
   }
 
   private static boolean isFilenameForPost(String postId, String filename) {
-    if (filename == null || !filename.startsWith(postId + ".")) {
+    if (filename == null) {
       return false;
     }
-    String extension = filename.substring(postId.length() + 1).toLowerCase(Locale.ROOT);
+
+    String extension;
+    String legacyPrefix = postId + ".";
+    String versionPrefix = postId + "-v";
+    if (filename.startsWith(legacyPrefix)) {
+      extension = filename.substring(legacyPrefix.length()).toLowerCase(Locale.ROOT);
+    } else if (filename.startsWith(versionPrefix)) {
+      int extensionSeparator = filename.lastIndexOf('.');
+      if (extensionSeparator <= versionPrefix.length()) {
+        return false;
+      }
+      String version = filename.substring(versionPrefix.length(), extensionSeparator);
+      try {
+        if (Integer.parseInt(version) < 1) {
+          return false;
+        }
+      } catch (NumberFormatException exception) {
+        return false;
+      }
+      extension = filename.substring(extensionSeparator + 1).toLowerCase(Locale.ROOT);
+    } else {
+      return false;
+    }
     return EXTENSIONS.contains(extension);
+  }
+
+  private static boolean isFilenameForPostVersion(String postId, int version, String filename) {
+    if (!isFilenameForPost(postId, filename)) {
+      return false;
+    }
+
+    String versionPrefix = postId + "-v";
+    if (!filename.startsWith(versionPrefix)) {
+      return true;
+    }
+
+    int extensionSeparator = filename.lastIndexOf('.');
+    try {
+      return Integer.parseInt(filename.substring(versionPrefix.length(), extensionSeparator)) == version;
+    } catch (NumberFormatException exception) {
+      return false;
+    }
   }
 
   private static ImageFormat inspectImage(byte[] bytes) {
@@ -135,12 +175,12 @@ public class PostImageStore {
     return Files.isDirectory(directory) && Files.isReadable(directory) && Files.isWritable(directory);
   }
 
-  public String findImageFilename(String postId, String preferredFilename) {
-    if (!isSafePostId(postId)) {
+  public String findImageFilename(String postId, int version, String preferredFilename) {
+    if (!isSafePostId(postId) || !isFilenameForPostVersion(postId, version, preferredFilename)) {
       return null;
     }
     if (!isAccessible()) {
-      return isFilenameForPost(postId, preferredFilename) ? preferredFilename : null;
+      return preferredFilename;
     }
 
     try {
@@ -148,20 +188,17 @@ public class PostImageStore {
       if (preferred != null && Files.isRegularFile(preferred)) {
         return preferredFilename;
       }
-      for (String extension : EXTENSIONS) {
-        String filename = postId + "." + extension;
-        Path candidate = imagePath(postId, filename);
-        if (candidate != null && Files.isRegularFile(candidate)) {
-          return filename;
-        }
-      }
     } catch (SecurityException exception) {
-      return isFilenameForPost(postId, preferredFilename) ? preferredFilename : null;
+      return preferredFilename;
     }
     return null;
   }
 
-  public Replacement replaceImage(String postId, byte[] bytes, String previousFilename) {
+  public Replacement replaceImage(
+      String postId,
+      int version,
+      byte[] bytes
+  ) {
     if (bytes == null || bytes.length < minBytes) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
           "Image must be at least " + minBytes + " bytes");
@@ -170,7 +207,7 @@ public class PostImageStore {
       throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,
           "Image must be no larger than " + maxBytes + " bytes");
     }
-    if (!isSafePostId(postId)) {
+    if (!isSafePostId(postId) || version < 1) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid post ID for image filename");
     }
     requireAccessible();
@@ -182,7 +219,7 @@ public class PostImageStore {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, exception.getMessage(), exception);
     }
 
-    String filename = postId + "." + format.extension();
+    String filename = postId + "-v" + version + "." + format.extension();
     Path target = imagePath(postId, filename);
     Path temporary = null;
     Path backup = null;
@@ -194,7 +231,7 @@ public class PostImageStore {
         Files.copy(target, backup, StandardCopyOption.REPLACE_EXISTING);
       }
       moveReplacing(temporary, target);
-      return new Replacement(postId, filename, previousFilename, target, backup);
+      return new Replacement(postId, filename, target, backup);
     } catch (IOException exception) {
       deleteQuietly(temporary);
       deleteQuietly(backup);
@@ -204,9 +241,9 @@ public class PostImageStore {
     }
   }
 
-  public ImageContent readImage(String postId, String preferredFilename) {
+  public ImageContent readImage(String postId, int version, String preferredFilename) {
     requireAccessible();
-    String filename = findImageFilename(postId, preferredFilename);
+    String filename = findImageFilename(postId, version, preferredFilename);
     if (filename == null) {
       return null;
     }
@@ -227,9 +264,6 @@ public class PostImageStore {
 
   public void completeReplacement(Replacement replacement) {
     deleteQuietly(replacement.backup());
-    if (!replacement.filename().equals(replacement.previousFilename())) {
-      deleteImage(replacement.postId(), replacement.previousFilename());
-    }
   }
 
   public void rollbackReplacement(Replacement replacement) {
@@ -281,7 +315,6 @@ public class PostImageStore {
   public record Replacement(
       String postId,
       String filename,
-      String previousFilename,
       Path target,
       Path backup
   ) {

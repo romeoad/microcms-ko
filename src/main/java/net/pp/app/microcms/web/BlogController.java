@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
@@ -55,18 +56,22 @@ public class BlogController {
   @PostMapping(path = "/{id}/images", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
   public ResponseEntity<Void> uploadPostImage(
       @PathVariable String id,
+      @RequestParam(required = false) Integer version,
       @RequestPart("image") MultipartFile image
   ) throws IOException {
     if (image.isEmpty()) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An image file is required");
     }
-    postService.uploadImage(id, image.getBytes());
+    postService.uploadImage(id, version, image.getBytes());
     return ResponseEntity.noContent().build();
   }
 
   @GetMapping("/{id}/images")
-  public ResponseEntity<byte[]> getPostImage(@PathVariable String id) {
-    PostImageStore.ImageContent image = postService.getPostImage(id);
+  public ResponseEntity<byte[]> getPostImage(
+      @PathVariable String id,
+      @RequestParam(required = false) Integer version
+  ) {
+    PostImageStore.ImageContent image = postService.getPostImage(id, version);
     if (image == null) {
       return ResponseEntity.notFound().build();
     }
@@ -74,6 +79,15 @@ public class BlogController {
         .contentType(image.mediaType())
         .cacheControl(CacheControl.noStore())
         .body(image.bytes());
+  }
+
+  @DeleteMapping("/{id}/images")
+  public ResponseEntity<Void> deletePostImage(
+      @PathVariable String id,
+      @RequestParam(required = false) Integer version
+  ) {
+    postService.deletePostImage(id, version);
+    return ResponseEntity.noContent().build();
   }
 
   @PostMapping("/")

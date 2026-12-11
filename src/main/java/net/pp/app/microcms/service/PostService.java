@@ -8,8 +8,10 @@ import net.pp.app.microcms.store.PostImageStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.util.unit.DataSize;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -18,7 +20,10 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 public class PostService {
@@ -108,9 +113,13 @@ public class PostService {
   }
 
   public synchronized void deletePost(String id) {
-    PostsWithImage postsWithImage = getPostWithImage(id);
-    List<Post> existingPosts = postsWithImage.existingPosts();
-    String imageFilename = postsWithImage.imageFilename();
+    List<Post> existingPosts = new ArrayList<>(store.loadPosts());
+    List<String> imageFilenames = existingPosts.stream()
+        .filter(post -> post.id().equals(id))
+        .map(Post::image)
+        .filter(Objects::nonNull)
+        .distinct()
+        .toList();
     boolean removed = existingPosts.removeIf(post -> post.id().equals(id));
 
     if (!removed) {
@@ -118,17 +127,21 @@ public class PostService {
     }
 
     store.savePosts(existingPosts);
-    imageStore.deleteImage(id, imageFilename);
+    for (String filename : imageFilenames) {
+      imageStore.deleteImage(id, filename);
+    }
   }
 
-  public synchronized String uploadImage(String id, byte[] bytes) {
-    PostsWithImage postsWithImage = getPostWithImage(id);
-    List<Post> existingPosts = postsWithImage.existingPosts();
-    String previousFilename = postsWithImage.imageFilename();
-    PostImageStore.Replacement replacement = imageStore.replaceImage(id, bytes, previousFilename);
+  public synchronized String uploadImage(String id, Integer version, byte[] bytes) {
+    List<Post> existingPosts = new ArrayList<>(store.loadPosts());
+    Post selected = findPostVersion(existingPosts, id, version);
+    PostImageStore.Replacement replacement =
+        imageStore.replaceImage(id, selected.version(), bytes);
     List<Post> updatedPosts = existingPosts.stream()
-                                  .map(post -> post.id().equals(id) ? withImage(post, replacement.filename()) : post)
-                                  .toList();
+        .map(post -> post.id().equals(id) && post.version().equals(selected.version())
+            ? withImage(post, replacement.filename())
+            : post)
+        .toList();
     try {
       store.savePosts(updatedPosts);
     } catch (RuntimeException exception) {
@@ -136,18 +149,32 @@ public class PostService {
       throw exception;
     }
     imageStore.completeReplacement(replacement);
+    deleteUnreferencedImages(id, existingPosts, store.loadPosts());
     return replacement.filename();
   }
 
-  public synchronized PostImageStore.ImageContent getPostImage(String id) {
-    Post latest = store.loadPosts().stream()
-                      .filter(post -> post.id().equals(id))
-                      .max(BY_VERSION)
-                      .orElse(null);
-    if (latest == null) {
+  public synchronized void deletePostImage(String id, Integer version) {
+    List<Post> existingPosts = new ArrayList<>(store.loadPosts());
+    Post selected = findPostVersion(existingPosts, id, version);
+    if (selected.image() == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Post version has no image");
+    }
+
+    List<Post> updatedPosts = existingPosts.stream()
+        .map(post -> post.id().equals(id) && post.version().equals(selected.version())
+            ? withImage(post, null)
+            : post)
+        .toList();
+    store.savePosts(updatedPosts);
+    deleteUnreferencedImages(id, existingPosts, store.loadPosts());
+  }
+
+  public synchronized PostImageStore.ImageContent getPostImage(String id, Integer version) {
+    Post selected = findPostVersion(store.loadPosts(), id, version);
+    if (selected.image() == null) {
       return null;
     }
-    return imageStore.readImage(id, latest.image());
+    return imageStore.readImage(id, selected.version(), selected.image());
   }
 
   public synchronized Post updatePost(String id, Post updatedPost) {
@@ -184,10 +211,11 @@ public class PostService {
         updatedPost.author(),
         latest.createdAt(),
         LocalDate.now(ZoneOffset.UTC),
-        latest.image()
+        null
     );
     existingPosts.add(newVersion);
     store.savePosts(existingPosts);
+    deleteUnreferencedImages(id, existingPosts, store.loadPosts());
 
     return newVersion;
   }
@@ -205,26 +233,39 @@ public class PostService {
   }
 
   private Post withResolvedImage(Post post) {
-    String filename = imageStore.findImageFilename(post.id(), post.image());
-    return filename == null || filename.equals(post.image())
+    if (post.image() == null) {
+      return post;
+    }
+    String filename = imageStore.findImageFilename(post.id(), post.version(), post.image());
+    return Objects.equals(filename, post.image())
                ? post
                : withImage(post, filename);
   }
 
-  private PostsWithImage getPostWithImage(String id) {
-    List<Post> existingPosts = new ArrayList<>(store.loadPosts());
-    Post latest = existingPosts.stream()
-                      .filter(post -> post.id().equals(id))
-                      .max(BY_VERSION)
-                      .orElse(null);
-    if (latest == null) {
-      throw new PostNotFoundException(id);
+  private static Post findPostVersion(List<Post> posts, String id, Integer version) {
+    if (version != null && version < 1) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Version must be a positive integer");
     }
-    String imageFilename = imageStore.findImageFilename(id, latest.image());
 
-    return new PostsWithImage(existingPosts, imageFilename);
+    return posts.stream()
+        .filter(post -> post.id().equals(id))
+        .filter(post -> version == null || post.version().equals(version))
+        .max(BY_VERSION)
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Post version not found"));
   }
 
-  private record PostsWithImage(List<Post> existingPosts, String imageFilename) {
+  private void deleteUnreferencedImages(String id, List<Post> candidates, List<Post> retainedPosts) {
+    Set<String> referencedFilenames = retainedPosts.stream()
+        .filter(post -> post.id().equals(id))
+        .map(Post::image)
+        .filter(Objects::nonNull)
+        .collect(Collectors.toSet());
+    candidates.stream()
+        .filter(post -> post.id().equals(id))
+        .map(Post::image)
+        .filter(Objects::nonNull)
+        .distinct()
+        .filter(filename -> !referencedFilenames.contains(filename))
+        .forEach(filename -> imageStore.deleteImage(id, filename));
   }
 }

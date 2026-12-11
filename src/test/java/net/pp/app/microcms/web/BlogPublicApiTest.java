@@ -127,7 +127,7 @@ class BlogPublicApiTest {
   }
 
   @Test
-  void uploadsAndReplacesImagesAcrossEveryPostVersion() throws IOException {
+  void uploadsAndReplacesImagesOnlyOnTheSelectedPostVersion() throws IOException {
     Files.writeString(directory.resolve("posts.json"), """
         [
           {"id":"post-1","version":1,"title":"First version","post":"Content"},
@@ -138,31 +138,55 @@ class BlogPublicApiTest {
     byte[] png = imageBytes("png", 4096);
 
     request().multiPart("image", "misleading.bin", jpeg, "application/octet-stream")
-        .post(POSTS + "post-1/images")
+        .post(POSTS + "post-1/images?version=1")
         .then().statusCode(204);
 
-    Path jpegPath = directory.resolve("uploads/post-1.jpg");
+    Path jpegPath = directory.resolve("uploads/post-1-v1.jpg");
     org.junit.jupiter.api.Assertions.assertTrue(Files.exists(jpegPath));
     request().get(POSTS + "post-1/versions")
         .then().statusCode(200)
-        .body("image", contains("post-1.jpg", "post-1.jpg"));
-    var jpegResponse = request().get(POSTS + "post-1/images")
+        .body("image", contains("post-1-v1.jpg", null));
+    request().get(POSTS + "post-1/images")
+        .then().statusCode(404);
+    var jpegResponse = request().get(POSTS + "post-1/images?version=1")
         .then().statusCode(200).contentType("image/jpeg").extract().asByteArray();
     assertArrayEquals(jpeg, jpegResponse);
 
     request().multiPart("image", "replacement.png", png, "image/png")
-        .post(POSTS + "post-1/images")
+        .post(POSTS + "post-1/images?version=2")
         .then().statusCode(204);
 
-    Path pngPath = directory.resolve("uploads/post-1.png");
+    Path pngPath = directory.resolve("uploads/post-1-v2.png");
     org.junit.jupiter.api.Assertions.assertTrue(Files.exists(pngPath));
-    org.junit.jupiter.api.Assertions.assertFalse(Files.exists(jpegPath));
     request().get(POSTS + "post-1/versions")
         .then().statusCode(200)
-        .body("image", contains("post-1.png", "post-1.png"));
+        .body("image", contains("post-1-v1.jpg", "post-1-v2.png"));
+    var jpegResponseAfterSecondUpload = request().get(POSTS + "post-1/images?version=1")
+        .then().statusCode(200).contentType("image/jpeg").extract().asByteArray();
+    assertArrayEquals(jpeg, jpegResponseAfterSecondUpload);
     var pngResponse = request().get(POSTS + "post-1/images")
         .then().statusCode(200).contentType("image/png").extract().asByteArray();
     assertArrayEquals(png, pngResponse);
+
+    request().multiPart("image", "replacement.png", png, "image/png")
+        .post(POSTS + "post-1/images?version=1")
+        .then().statusCode(204);
+    Path versionOnePng = directory.resolve("uploads/post-1-v1.png");
+    org.junit.jupiter.api.Assertions.assertTrue(Files.exists(versionOnePng));
+    org.junit.jupiter.api.Assertions.assertFalse(Files.exists(jpegPath));
+    assertArrayEquals(
+        png,
+        request().get(POSTS + "post-1/images?version=2")
+            .then().statusCode(200).contentType("image/png").extract().asByteArray()
+    );
+
+    request().delete(POSTS + "post-1/images?version=1")
+        .then().statusCode(204);
+    org.junit.jupiter.api.Assertions.assertFalse(Files.exists(versionOnePng));
+    request().get(POSTS + "post-1/images?version=1")
+        .then().statusCode(404);
+    request().get(POSTS + "post-1/images")
+        .then().statusCode(200).contentType("image/png");
   }
 
   @Test
@@ -187,16 +211,72 @@ class BlogPublicApiTest {
   }
 
   @Test
-  void findsManuallyPlacedImagesByPostId() throws IOException {
+  void doesNotAssociateAnImageFileWithAVersionUnlessItsPostSnapshotReferencesIt() throws IOException {
     byte[] png = imageBytes("png", 4096);
     Files.write(directory.resolve("uploads/post-2.png"), png);
 
     request().get(POSTS)
-        .then().statusCode(200)
-        .body("[1].image", equalTo("post-2.png"));
-    var image = request().get(POSTS + "post-2/images")
-        .then().statusCode(200).contentType("image/png").extract().asByteArray();
-    assertArrayEquals(png, image);
+        .then().statusCode(200).body("[1].image", org.hamcrest.Matchers.nullValue());
+    request().get(POSTS + "post-2/images")
+        .then().statusCode(404);
+    request().get(POSTS + "post-2/images?version=1")
+        .then().statusCode(404);
+  }
+
+  @Test
+  void rejectsAnImageFilenameBoundToADifferentVersion() throws IOException {
+    Files.writeString(directory.resolve("posts.json"), """
+        [{"id":"post-1","version":1,"title":"First version","post":"Content",
+          "image":"post-1-v2.png"}]
+        """);
+    Files.write(directory.resolve("uploads/post-1-v2.png"), imageBytes("png", 4096));
+
+    request().get(POSTS + "post-1/versions")
+        .then().statusCode(200).body("[0].image", org.hamcrest.Matchers.nullValue());
+    request().get(POSTS + "post-1/images?version=1")
+        .then().statusCode(404);
+  }
+
+  @Test
+  void readsAnExplicitlyReferencedLegacyImage() throws IOException {
+    byte[] png = imageBytes("png", 4096);
+    Files.write(directory.resolve("uploads/post-2.png"), png);
+    Files.writeString(directory.resolve("posts.json"), """
+        [{"id":"post-2","version":1,"title":"Second post","post":"Content",
+          "image":"post-2.png"}]
+        """);
+
+    assertArrayEquals(
+        png,
+        request().get(POSTS + "post-2/images?version=1")
+            .then().statusCode(200).contentType("image/png").extract().asByteArray()
+    );
+  }
+
+  @Test
+  void newPostVersionsDoNotInheritThePreviousVersionsImage() throws IOException {
+    Files.writeString(directory.resolve("posts.json"), """
+        [{"id":"post-1","version":1,"title":"First version","post":"Content"}]
+        """);
+    byte[] png = imageBytes("png", 4096);
+    request().multiPart("image", "attached.png", png, "image/png")
+        .post(POSTS + "post-1/images?version=1")
+        .then().statusCode(204);
+
+    request().contentType(JSON)
+        .body("""
+            {"id":"post-1","version":1,"title":"Second version","post":"Updated content"}
+            """)
+        .put(POSTS + "post-1")
+        .then().statusCode(201).body("version", equalTo(2)).body("image", org.hamcrest.Matchers.nullValue());
+
+    request().get(POSTS + "post-1/images")
+        .then().statusCode(404);
+    assertArrayEquals(
+        png,
+        request().get(POSTS + "post-1/images?version=1")
+            .then().statusCode(200).contentType("image/png").extract().asByteArray()
+    );
   }
 
   @Test

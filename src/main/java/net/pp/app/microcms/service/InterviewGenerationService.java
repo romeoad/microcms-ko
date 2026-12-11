@@ -110,14 +110,10 @@ public class InterviewGenerationService {
     try {
       HttpResponse<byte[]> response = pending.get(60, TimeUnit.SECONDS);
       int status = response.statusCode();
-      if (status == 429) {
-        throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "AI rate limit reached.");
-      }
-      if (status == 401 || status == 402 || status == 403) {
-        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "AI service is unavailable.");
-      }
-      if (status == 408 || status == 504 || status == 524) {
-        throw new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "AI generation timed out.");
+      switch(status) {
+        case 429 -> throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "AI rate limit reached.");
+        case 401, 402, 403 -> throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "AI service is unavailable.");
+        case 408, 504, 524 -> throw new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "AI generation timed out.");
       }
       if (status < 200 || status >= 300) {
         throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI service is unavailable.");

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getPostById } from "@/lib/posts";
+import { getPostById, postImageUrl } from "@/lib/posts";
 import { RemovePost } from "./remove-post";
 
 export default async function PostPage({
@@ -65,7 +65,7 @@ export default async function PostPage({
       {post.image && (
         <img
           className="post-image"
-          src={`/api/posts/${encodeURIComponent(post.id)}/images`}
+          src={postImageUrl(post.id, post.version)}
           alt={`Image attached to ${post.title}`}
         />
       )}

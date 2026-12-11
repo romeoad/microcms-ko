@@ -1,8 +1,14 @@
 "use client";
 
 import { useActionState, useRef, useState, useTransition } from "react";
-import { createPost, generateInterview, updatePost, uploadPostImage } from "@/app/actions";
-import type { Post } from "@/lib/posts";
+import {
+  createPost,
+  generateInterview,
+  removePostImage,
+  updatePost,
+  uploadPostImage,
+} from "@/app/actions";
+import { postImageUrl, type Post } from "@/lib/posts";
 
 function PostFormFields({ post }: { post?: Post }) {
   const save = post ? updatePost.bind(null, post.id) : createPost;
@@ -137,20 +143,22 @@ function PostImageForm({
   post: Post;
   uploadError?: boolean;
 }) {
-  const upload = uploadPostImage.bind(null, post.id);
+  const upload = uploadPostImage.bind(null, post.id, post.version);
   const [error, action, pending] = useActionState(
     upload,
     uploadError
       ? "The post was created, but its image could not be uploaded. Choose an image to retry."
       : null,
   );
+  const remove = removePostImage.bind(null, post.id, post.version);
+  const [removeError, removeAction, removing] = useActionState(remove, null);
 
   return (
     <section className="post-image-editor">
       {post.image && (
         <img
           className="post-image-preview"
-          src={`/api/posts/${encodeURIComponent(post.id)}/images`}
+          src={postImageUrl(post.id, post.version)}
           alt={`Image attached to ${post.title}`}
         />
       )}
@@ -169,6 +177,14 @@ function PostImageForm({
           {pending ? "Uploading…" : post.image ? "Replace image" : "Upload image"}
         </button>
       </form>
+      {post.image && (
+        <form action={removeAction} className="form">
+          {removeError && <p role="alert">{removeError}</p>}
+          <button className="button danger" disabled={removing}>
+            {removing ? "Removing…" : "Remove image"}
+          </button>
+        </form>
+      )}
     </section>
   );
 }
@@ -176,13 +192,17 @@ function PostImageForm({
 export function PostForm({
   post,
   versions,
+  initialVersion,
   imageUploadError,
 }: {
   post?: Post;
   versions?: Post[];
+  initialVersion?: number;
   imageUploadError?: boolean;
 }) {
-  const [selectedVersion, setSelectedVersion] = useState(post?.version ?? 1);
+  const [selectedVersion, setSelectedVersion] = useState(
+    initialVersion ?? post?.version ?? 1,
+  );
   const selectedPost = post
     ? versions?.find((version) => version.version === selectedVersion) ?? post
     : undefined;
@@ -207,7 +227,11 @@ export function PostForm({
       )}
       <PostFormFields key={selectedPost?.version ?? "new"} post={selectedPost} />
       {selectedPost && (
-        <PostImageForm post={selectedPost} uploadError={imageUploadError} />
+        <PostImageForm
+          key={`image-${selectedPost.version}`}
+          post={selectedPost}
+          uploadError={imageUploadError}
+        />
       )}
     </>
   );

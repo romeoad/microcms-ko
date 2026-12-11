@@ -19,6 +19,10 @@ export function postApiUrl(id: string) {
   return `${postsUrl.replace(/\/$/, "")}/${encodeURIComponent(id)}`;
 }
 
+export function postImageUrl(id: string, version: number) {
+  return `/api/posts/${encodeURIComponent(id)}/images?version=${version}`;
+}
+
 export async function getPosts(): Promise<Post[]> {
   const response = await fetch(postsUrl, { cache: "no-store" });
   if (!response.ok) throw new Error(`Could not load posts (${response.status})`);

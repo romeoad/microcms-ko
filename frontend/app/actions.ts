@@ -39,10 +39,10 @@ function getImageFile(formData: FormData): File | undefined {
   return value instanceof File && value.size > 0 ? value : undefined;
 }
 
-async function postImage(id: string, image: File) {
+async function postImage(id: string, version: number, image: File) {
   const imageForm = new FormData();
   imageForm.set("image", image, image.name);
-  return fetch(`${postApiUrl(id)}/images`, {
+  return fetch(`${postApiUrl(id)}/images?version=${version}`, {
     method: "POST",
     body: imageForm,
   });
@@ -116,7 +116,7 @@ export async function createPost(
   if (image) {
     let uploaded = false;
     try {
-      const uploadResponse = await postImage(created.id, image);
+      const uploadResponse = await postImage(created.id, 1, image);
       uploaded = uploadResponse.ok;
     } catch {
       uploaded = false;
@@ -171,6 +171,7 @@ export async function updatePost(
 
 export async function uploadPostImage(
   id: string,
+  version: number,
   _initialState: string | null,
   formData: FormData,
 ): Promise<string | null> {
@@ -179,7 +180,7 @@ export async function uploadPostImage(
 
   let response: Response;
   try {
-    response = await postImage(id, image);
+    response = await postImage(id, version, image);
   } catch {
     return "Could not connect to the image service.";
   }
@@ -199,7 +200,33 @@ export async function uploadPostImage(
 
   revalidatePath("/");
   revalidatePath(`/posts/${encodeURIComponent(id)}`);
-  redirect(`/posts/${encodeURIComponent(id)}`);
+  redirect(`/posts/${encodeURIComponent(id)}/edit?version=${version}`);
+}
+
+export async function removePostImage(
+  id: string,
+  version: number,
+  _initialState: string | null,
+  _formData: FormData,
+): Promise<string | null> {
+  let response: Response;
+  try {
+    response = await fetch(`${postApiUrl(id)}/images?version=${version}`, {
+      method: "DELETE",
+    });
+  } catch {
+    return "Could not connect to the image service.";
+  }
+
+  if (!response.ok) {
+    return response.status === 404
+      ? "This post version has no image to remove."
+      : `Could not remove image (${response.status}).`;
+  }
+
+  revalidatePath("/");
+  revalidatePath(`/posts/${encodeURIComponent(id)}`);
+  redirect(`/posts/${encodeURIComponent(id)}/edit?version=${version}`);
 }
 
 export async function deletePost(

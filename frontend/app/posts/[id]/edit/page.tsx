@@ -8,7 +8,10 @@ export default async function EditPostPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ imageUploadError?: string | string[] }>;
+  searchParams: Promise<{
+    imageUploadError?: string | string[];
+    version?: string | string[];
+  }>;
 }) {
   const [{ id }, query] = await Promise.all([params, searchParams]);
   const versions = await getPostVersions(id);
@@ -16,6 +19,13 @@ export default async function EditPostPage({
   const post = versions.reduce((latest, version) =>
     version.version > latest.version ? version : latest,
   );
+  const requestedVersion =
+    typeof query.version === "string" ? Number(query.version) : post.version;
+  const selectedVersion = versions.some(
+    (version) => version.version === requestedVersion,
+  )
+    ? requestedVersion
+    : post.version;
 
   return (
     <main className="container narrow">
@@ -26,6 +36,7 @@ export default async function EditPostPage({
       <PostForm
         post={post}
         versions={versions}
+        initialVersion={selectedVersion}
         imageUploadError={query.imageUploadError === "1"}
       />
     </main>
